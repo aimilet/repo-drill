@@ -158,6 +158,21 @@ body,
   z-index: 1005 !important;
 }
 
+/* 架构图焦点高亮连线流动虚线动画 */
+@keyframes archFlowDash {
+  from {
+    stroke-dashoffset: 20;
+  }
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+
+.arch-edge-animated {
+  stroke-dasharray: 6 4;
+  animation: archFlowDash 0.7s linear infinite;
+}
+
 /* 细滚动条 */
 ::-webkit-scrollbar {
   width: 7px;
