@@ -105,7 +105,14 @@ export class ClaudeCliAdapter implements AgentAdapter {
         const inner = evt.event as Record<string, unknown>;
         const innerType = inner.type;
 
-        if (innerType === 'content_block_start' && inner.content_block && typeof inner.content_block === 'object') {
+        if (innerType === 'message_start' && sawAssistantText) {
+          // 连续多轮工具调用之间插入空行，避免前后两段讲解粘连
+          options.callbacks.onTextDelta('\n\n');
+        } else if (
+          innerType === 'content_block_start' &&
+          inner.content_block &&
+          typeof inner.content_block === 'object'
+        ) {
           const block = inner.content_block as Record<string, unknown>;
           if (block.type === 'tool_use' && typeof block.id === 'string' && typeof block.name === 'string') {
             const idx = typeof inner.index === 'number' ? inner.index : -1;

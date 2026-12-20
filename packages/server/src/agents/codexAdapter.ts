@@ -37,13 +37,24 @@ export class CodexCliAdapter implements AgentAdapter {
           'exec',
           '-s',
           sandboxMode,
+          '-c',
+          'approval_policy="never"',
           'resume',
           options.externalSessionId,
           '--json',
           '--skip-git-repo-check',
           '-',
         ]
-      : ['exec', '-s', sandboxMode, '--json', '--skip-git-repo-check', '-'];
+      : [
+          'exec',
+          '-s',
+          sandboxMode,
+          '-c',
+          'approval_policy="never"',
+          '--json',
+          '--skip-git-repo-check',
+          '-',
+        ];
 
     // 首次会话将学习导师与组件协议注入到标准输入头部，续聊直接发送用户提问
     const stdinPayload = options.externalSessionId

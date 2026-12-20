@@ -149,4 +149,69 @@ describe('Server API 端到端集成', () => {
       db.close();
     }
   });
+
+  it('在真实 HTTP POST SSE 连接下，异步延迟推流不会被提前误判为断连中止', async () => {
+    const dataDir = createTempDir();
+    const sampleRepo = createTempDir();
+    fs.writeFileSync(path.join(sampleRepo, 'hello.ts'), 'export const hi = 1;\n');
+
+    let aborted = false;
+    const delayedAdapter: AgentAdapter = {
+      engine: 'claude',
+      runTurn(options) {
+        const done = (async () => {
+          await new Promise((r) => setTimeout(r, 150));
+          if (aborted) return;
+          options.callbacks.onExternalSessionId('ext_delayed_1');
+          options.callbacks.onTextDelta('延迟后的真实回复');
+          options.callbacks.onComplete();
+        })();
+        return {
+          abort() {
+            aborted = true;
+          },
+          done,
+        };
+      },
+    };
+
+    const { app, db } = await createServerApp({
+      dbPath: ':memory:',
+      dataDir,
+      agentManager: new AgentManager({ claude: delayedAdapter }),
+      logger: false,
+    });
+
+    try {
+      const address = await app.listen({ port: 0, host: '127.0.0.1' });
+
+      const importRes = await fetch(`${address}/api/projects/import-local`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ localPath: sampleRepo, name: 'sse-real-test' }),
+      });
+      const project = (await importRes.json()) as { id: string };
+
+      const sessRes = await fetch(`${address}/api/projects/${project.id}/sessions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ engine: 'claude', readOnly: true }),
+      });
+      const session = (await sessRes.json()) as { id: string };
+
+      const msgRes = await fetch(`${address}/api/sessions/${session.id}/messages`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ prompt: '测试真实 POST SSE' }),
+      });
+      expect(msgRes.status).toBe(200);
+      const sseText = await msgRes.text();
+      expect(aborted).toBe(false);
+      expect(sseText).toContain('延迟后的真实回复');
+      expect(sseText).toContain('"type":"turn_complete"');
+    } finally {
+      await app.close();
+      db.close();
+    }
+  });
 });
