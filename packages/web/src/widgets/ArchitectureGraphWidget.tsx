@@ -1,9 +1,9 @@
 /**
  * 原生交互组件：分层架构与依赖关系图（基于 @xyflow/react）。
- * 采用「动态多连接点 + 分层走廊避障自定义边（CorridorEdge）+ 焦点聚光灯流动动画」方案：
- * 1. 同排跨列走组内底部走廊、跨多层走画布外侧走廊、相邻层多线走错位平行轨，杜绝线穿卡片与堆叠；
- * 2. 按对端坐标排序均匀分配多 Handle，消除单入口汇流粘连；
- * 3. 默认隐藏繁杂连线文字保持清爽，悬停/点击节点或连线时以蓝（上游）/绿（下游）流动动画聚焦呈现。
+ * 采用「固定 5 槽位静态 Handle + 分层走廊避障边（CorridorEdge）+ 单击焦点聚光灯」方案：
+ * 1. 每个节点四边固定挂载永不销毁的 5 槽位 Handle，大模块任意展开/收起都 100% 稳定显示连线；
+ * 2. 同排跨列走组内底部走廊、跨多层走画布外侧轨道、相邻层多线走错位平行轨，杜绝线穿卡片与重叠；
+ * 3. 采用单击聚焦替代敏感悬停，连线标签禁用鼠标事件，彻底消除闪烁与高亮粘滞问题。
  */
 
 import type { ArchitectureGraphData } from '@codelearn/shared';
@@ -33,6 +33,7 @@ import {
   Layers,
   Maximize,
   MessageSquarePlus,
+  X,
 } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useWorkbenchStore } from '../stores/useWorkbenchStore';
@@ -56,11 +57,28 @@ type CorridorRouteKind =
   | 'cross_layer_skip'
   | 'vertical_corridor';
 
-interface PortSpec {
-  id: string;
-  side: HandleSide;
-  type: 'source' | 'target';
-  percent: number;
+/** 每条边固定 5 个槽位的百分比坐标，节点生命周期内 Handle ID 恒定不变 */
+const STATIC_SLOT_PERCENTS = [15, 32.5, 50, 67.5, 85] as const;
+const HANDLE_SIDES: readonly HandleSide[] = ['top', 'bottom', 'left', 'right'] as const;
+
+const SIDE_TO_POSITION: Record<HandleSide, Position> = {
+  top: Position.Top,
+  bottom: Position.Bottom,
+  left: Position.Left,
+  right: Position.Right,
+};
+
+/** 根据当前边条数选择居中对称的固定槽位序号 */
+function pickSlotIndex(edgeOrder: number, totalOnSide: number): number {
+  const templates: Record<number, number[]> = {
+    1: [2],
+    2: [1, 3],
+    3: [0, 2, 4],
+    4: [0, 1, 3, 4],
+    5: [0, 1, 2, 3, 4],
+  };
+  const slots = templates[Math.min(5, Math.max(1, totalOnSide))];
+  return slots[edgeOrder % slots.length];
 }
 
 interface MacroGroup {
@@ -79,7 +97,7 @@ interface ArchGroupNodeData extends Record<string, unknown> {
   childCount: number;
   isExpanded: boolean;
   colors: LayerColors;
-  ports: PortSpec[];
+  activeHandles: string[];
   dimmed: boolean;
   highlighted: boolean;
   onToggle: (groupId: string) => void;
@@ -91,7 +109,7 @@ interface ArchChildNodeData extends Record<string, unknown> {
   filePath?: string;
   line?: number;
   borderColor: string;
-  ports: PortSpec[];
+  activeHandles: string[];
   dimmed: boolean;
   highlighted: boolean;
 }
@@ -108,40 +126,60 @@ interface CorridorEdgeData extends Record<string, unknown> {
   showLabel: boolean;
 }
 
-const SIDE_TO_POSITION: Record<HandleSide, Position> = {
-  top: Position.Top,
-  bottom: Position.Bottom,
-  left: Position.Left,
-  right: Position.Right,
-};
+/** 固定 5 槽位静态连接点：永不销毁重建，仅对实际连线的槽位显示圆点 */
+const StaticSlotHandles: React.FC<{ activeHandles: string[] }> = ({ activeHandles }) => {
+  const activeSet = useMemo(() => new Set(activeHandles), [activeHandles]);
 
-/** 渲染动态均分的多连接点 Handle */
-const DynamicPorts: React.FC<{ ports: PortSpec[] }> = ({ ports }) => (
-  <>
-    {ports.map((p) => {
-      const posStyle: React.CSSProperties =
-        p.side === 'top' || p.side === 'bottom'
-          ? { left: `${p.percent}%` }
-          : { top: `${p.percent}%` };
-      return (
-        <Handle
-          key={p.id}
-          id={p.id}
-          type={p.type}
-          position={SIDE_TO_POSITION[p.side]}
-          style={{
-            ...posStyle,
-            width: 6,
-            height: 6,
-            background: '#94a3b8',
-            border: '1.5px solid #ffffff',
-            opacity: 0.85,
-          }}
-        />
-      );
-    })}
-  </>
-);
+  return (
+    <>
+      {HANDLE_SIDES.map((side) =>
+        STATIC_SLOT_PERCENTS.map((pct, slotIdx) => {
+          const posStyle: React.CSSProperties =
+            side === 'top' || side === 'bottom' ? { left: `${pct}%` } : { top: `${pct}%` };
+          const srcId = `${side}-s-${slotIdx}`;
+          const tgtId = `${side}-t-${slotIdx}`;
+          const srcActive = activeSet.has(srcId);
+          const tgtActive = activeSet.has(tgtId);
+
+          return (
+            <React.Fragment key={`${side}-${slotIdx}`}>
+              <Handle
+                id={srcId}
+                type="source"
+                position={SIDE_TO_POSITION[side]}
+                isConnectable={false}
+                style={{
+                  ...posStyle,
+                  width: 6,
+                  height: 6,
+                  background: '#94a3b8',
+                  border: '1.5px solid #ffffff',
+                  opacity: srcActive ? 0.85 : 0,
+                  pointerEvents: 'none',
+                }}
+              />
+              <Handle
+                id={tgtId}
+                type="target"
+                position={SIDE_TO_POSITION[side]}
+                isConnectable={false}
+                style={{
+                  ...posStyle,
+                  width: 6,
+                  height: 6,
+                  background: '#94a3b8',
+                  border: '1.5px solid #ffffff',
+                  opacity: tgtActive && !srcActive ? 0.85 : 0,
+                  pointerEvents: 'none',
+                }}
+              />
+            </React.Fragment>
+          );
+        }),
+      )}
+    </>
+  );
+};
 
 /** 自定义宏观大模块容器节点 */
 const ArchGroupNode: React.FC<NodeProps<Node<ArchGroupNodeData>>> = ({ data }) => (
@@ -150,13 +188,13 @@ const ArchGroupNode: React.FC<NodeProps<Node<ArchGroupNodeData>>> = ({ data }) =
     style={{
       background: data.isExpanded ? data.colors.bg : data.colors.headerBg,
       border: `${data.highlighted ? 2 : 1.5}px solid ${data.highlighted ? data.colors.badge : data.colors.border}`,
-      opacity: data.dimmed ? 0.32 : 1,
+      opacity: data.dimmed ? 0.3 : 1,
       boxShadow: data.highlighted
         ? '0 4px 14px rgba(37, 99, 235, 0.16)'
         : '0 2px 6px rgba(15, 23, 42, 0.05)',
     }}
   >
-    <DynamicPorts ports={data.ports} />
+    <StaticSlotHandles activeHandles={data.activeHandles} />
     <div className="flex items-center justify-between gap-2">
       <div className="flex min-w-0 items-center gap-1.5">
         <span
@@ -206,13 +244,13 @@ const ArchChildNode: React.FC<NodeProps<Node<ArchChildNodeData>>> = ({ data }) =
     className="flex h-full w-full flex-col justify-center rounded-lg bg-white px-3 py-2 text-left transition-all duration-150"
     style={{
       border: `${data.highlighted ? 2 : 1.2}px solid ${data.highlighted ? '#2563eb' : data.borderColor}`,
-      opacity: data.dimmed ? 0.28 : 1,
+      opacity: data.dimmed ? 0.25 : 1,
       boxShadow: data.highlighted
         ? '0 4px 12px rgba(37, 99, 235, 0.18)'
         : '0 1px 3px rgba(15, 23, 42, 0.06)',
     }}
   >
-    <DynamicPorts ports={data.ports} />
+    <StaticSlotHandles activeHandles={data.activeHandles} />
     <div className="truncate text-xs font-semibold text-slate-800">{data.label}</div>
     {data.summary ? (
       <div className="mt-1 line-clamp-2 text-[10.5px] leading-snug text-slate-500">
@@ -229,7 +267,6 @@ const ArchChildNode: React.FC<NodeProps<Node<ArchChildNodeData>>> = ({ data }) =
 
 /** 将折线关键点拼接为圆角正交 SVG Path */
 function buildRoundedOrthogonalPath(points: Array<[number, number]>, radius = 10): string {
-  // 剔除相邻重合点避免零长度向量
   const clean: Array<[number, number]> = [];
   for (const pt of points) {
     const prev = clean[clean.length - 1];
@@ -273,7 +310,7 @@ function buildRoundedOrthogonalPath(points: Array<[number, number]>, radius = 10
   return d;
 }
 
-/** 走廊避障自定义边：支持圆角绕行路径、方向流动虚线动画与受控标签显隐 */
+/** 走廊避障自定义边：圆角绕行路径 + 单击焦点流动动画 + pointerEvents:'none' 纯展示标签 */
 const CorridorEdge: React.FC<EdgeProps<Edge<CorridorEdgeData>>> = ({
   id,
   sourceX,
@@ -352,8 +389,8 @@ const CorridorEdge: React.FC<EdgeProps<Edge<CorridorEdgeData>>> = ({
           ? '#4f46e5'
           : '#94a3b8';
 
-  const strokeWidth = isHighlighted ? 2.4 : 1.4;
-  const opacity = role === 'dimmed' ? 0.14 : isHighlighted ? 1 : 0.72;
+  const strokeWidth = isHighlighted ? 2.4 : 1.5;
+  const opacity = role === 'dimmed' ? 0.14 : isHighlighted ? 1 : 0.78;
 
   const badgeTone =
     role === 'incoming'
@@ -378,21 +415,22 @@ const CorridorEdge: React.FC<EdgeProps<Edge<CorridorEdgeData>>> = ({
           stroke: strokeColor,
           strokeWidth,
           opacity,
+          cursor: 'pointer',
           transition: 'opacity 150ms ease, stroke 150ms ease, stroke-width 150ms ease',
         }}
       />
       {data?.showLabel && displayLabel && (
         <EdgeLabelRenderer>
+          {/* 禁用标签鼠标事件，彻底杜绝浮出标签抢焦点导致的 60fps 闪烁 */}
           <div
             style={{
               position: 'absolute',
               transform: `translate(-50%, -50%) translate(${labelX}px, ${labelY}px)`,
-              pointerEvents: 'all',
+              pointerEvents: 'none',
               zIndex: isHighlighted ? 1020 : 1005,
               opacity: role === 'dimmed' ? 0.12 : 1,
             }}
-            className={`nodrag nopan max-w-[190px] truncate rounded-full border px-2 py-0.5 text-[11px] font-medium transition-opacity duration-150 ${badgeTone}`}
-            title={data.fullLabel}
+            className={`max-w-[200px] truncate rounded-full border px-2 py-0.5 text-[11px] font-medium ${badgeTone}`}
           >
             {displayLabel}
           </div>
@@ -477,8 +515,35 @@ interface PlannedEdge {
   fullLabel?: string;
   sourceLabel: string;
   targetLabel: string;
-  sourceHandle?: string;
-  targetHandle?: string;
+  sourceHandle: string;
+  targetHandle: string;
+}
+
+interface BaseLayoutResult {
+  groupDrafts: Array<{
+    groupNodeId: string;
+    group: MacroGroup;
+    layerIdx: number;
+    colors: LayerColors;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    isExpanded: boolean;
+  }>;
+  childDrafts: Array<{
+    child: ArchNodeItem;
+    groupNodeId: string;
+    relX: number;
+    relY: number;
+    width: number;
+    height: number;
+    colors: LayerColors;
+  }>;
+  plannedEdges: PlannedEdge[];
+  activeHandlesByNode: Map<string, string[]>;
+  nodeToGroup: Map<string, string>;
+  labelByNodeId: Map<string, string>;
 }
 
 function formatEdgeLabels(labels: string[]): { shortLabel?: string; fullLabel?: string } {
@@ -489,16 +554,12 @@ function formatEdgeLabels(labels: string[]): { shortLabel?: string; fullLabel?: 
   return { shortLabel, fullLabel };
 }
 
-/** 计算分层节点位置、走廊避障路径与动态均分多端口 */
-function buildLayoutGraph(
+/** 第一阶段（静态布局缓存）：仅在数据或展开态变化时计算坐标、走廊路径与固定槽位分配 */
+function computeBaseLayout(
   data: ArchitectureGraphData,
   macroGroups: MacroGroup[],
   expandedIds: Set<string>,
-  onToggleGroup: (groupId: string) => void,
-  focusNodeId: string | null,
-  focusEdgeId: string | null,
-  showAllLabels: boolean,
-): { nodes: Node[]; edges: Edge[] } {
+): BaseLayoutResult {
   const nodeToGroup = new Map<string, string>();
   const childPosInGroup = new Map<string, { row: number; col: number }>();
 
@@ -510,7 +571,6 @@ function buildLayoutGraph(
     });
   }
 
-  // 预统计每个展开大模块内部的同排跨列边数量，以便在底部预留专属走廊高度
   const intraSkipCountByGroup = new Map<string, number>();
   for (const e of data.edges) {
     const gSrc = nodeToGroup.get(e.source);
@@ -541,24 +601,9 @@ function buildLayoutGraph(
   const LAYER_GAP_Y = 92;
 
   const geomMap = new Map<string, NodeGeometry>();
-  const groupDrafts: Array<{
-    groupNodeId: string;
-    group: MacroGroup;
-    layerIdx: number;
-    colors: LayerColors;
-    x: number;
-    y: number;
-    width: number;
-    height: number;
-    isExpanded: boolean;
-  }> = [];
-  const childDrafts: Array<{
-    child: ArchNodeItem;
-    groupNodeId: string;
-    relX: number;
-    relY: number;
-    colors: LayerColors;
-  }> = [];
+  const labelByNodeId = new Map<string, string>();
+  const groupDrafts: BaseLayoutResult['groupDrafts'] = [];
+  const childDrafts: BaseLayoutResult['childDrafts'] = [];
 
   let currentY = 30;
   let canvasMinX = Number.POSITIVE_INFINITY;
@@ -601,6 +646,7 @@ function buildLayoutGraph(
 
       canvasMinX = Math.min(canvasMinX, currentX);
       canvasMaxX = Math.max(canvasMaxX, currentX + width);
+      labelByNodeId.set(groupNodeId, group.label);
 
       geomMap.set(groupNodeId, {
         id: groupNodeId,
@@ -636,6 +682,7 @@ function buildLayoutGraph(
           const absX = currentX + relX;
           const absY = currentY + relY;
 
+          labelByNodeId.set(child.id, child.label);
           geomMap.set(child.id, {
             id: child.id,
             label: child.label,
@@ -651,7 +698,15 @@ function buildLayoutGraph(
             col,
           });
 
-          childDrafts.push({ child, groupNodeId, relX, relY, colors });
+          childDrafts.push({
+            child,
+            groupNodeId,
+            relX,
+            relY,
+            width: CHILD_W,
+            height: CHILD_H,
+            colors,
+          });
         });
       }
 
@@ -668,7 +723,6 @@ function buildLayoutGraph(
   }
   const canvasCenterX = (canvasMinX + canvasMaxX) / 2;
 
-  // 解析可见边并去重聚合
   const resolveEndpoint = (rawId: string): string | null => {
     const groupMatch = macroGroups.find((g) => g.id === rawId);
     if (groupMatch) return `group::${groupMatch.id}`;
@@ -691,7 +745,6 @@ function buildLayoutGraph(
     }
   }
 
-  // 为每条边规划走廊路径与连接边方向
   const plannedEdges: PlannedEdge[] = [];
   let leftOuterLane = 0;
   let rightOuterLane = 0;
@@ -707,7 +760,6 @@ function buildLayoutGraph(
     const { shortLabel, fullLabel } = formatEdgeLabels(Array.from(eb.labels));
     const id = `e_${edgeIdx++}_${eb.source}_${eb.target}`;
 
-    // 情况 1：同组同排子模块
     if (
       src.groupId === tgt.groupId &&
       src.row !== undefined &&
@@ -728,9 +780,10 @@ function buildLayoutGraph(
           fullLabel,
           sourceLabel: src.label,
           targetLabel: tgt.label,
+          sourceHandle: '',
+          targetHandle: '',
         });
       } else {
-        // 跨列（如 Col 0 -> Col 2）：绕行组内底部走廊，避开中间卡片
         const lane = intraSkipLaneByGroup.get(src.groupId) ?? 0;
         intraSkipLaneByGroup.set(src.groupId, lane + 1);
         const corridorY = src.y + src.height + 18 + lane * 20;
@@ -747,12 +800,13 @@ function buildLayoutGraph(
           fullLabel,
           sourceLabel: src.label,
           targetLabel: tgt.label,
+          sourceHandle: '',
+          targetHandle: '',
         });
       }
       continue;
     }
 
-    // 情况 2：跨多层跳级（如 L2 -> L4 跳过中间的 L3）：走画布左/右外侧走廊轨道绕过中间层
     if (Math.abs(tgt.layerIdx - src.layerIdx) > 1) {
       const avgX = (src.centerX + tgt.centerX) / 2;
       const useRight = avgX >= canvasCenterX;
@@ -773,11 +827,12 @@ function buildLayoutGraph(
         fullLabel,
         sourceLabel: src.label,
         targetLabel: tgt.label,
+        sourceHandle: '',
+        targetHandle: '',
       });
       continue;
     }
 
-    // 情况 3：同层并排大模块
     if (src.layerIdx === tgt.layerIdx && src.groupId !== tgt.groupId) {
       const right = tgt.centerX >= src.centerX;
       plannedEdges.push({
@@ -791,11 +846,12 @@ function buildLayoutGraph(
         fullLabel,
         sourceLabel: src.label,
         targetLabel: tgt.label,
+        sourceHandle: '',
+        targetHandle: '',
       });
       continue;
     }
 
-    // 情况 4：相邻层或同组上下排垂直连线
     const goingDown = tgt.centerY >= src.centerY;
     const edgePlan: PlannedEdge = {
       id,
@@ -808,6 +864,8 @@ function buildLayoutGraph(
       fullLabel,
       sourceLabel: src.label,
       targetLabel: tgt.label,
+      sourceHandle: '',
+      targetHandle: '',
     };
     plannedEdges.push(edgePlan);
 
@@ -819,13 +877,8 @@ function buildLayoutGraph(
     verticalGapBuckets.set(gapKey, bucket);
   }
 
-  // 为落入同一水平走廊间隙的多条垂直边分配错开 Y 轨道与错开标签横向位置
   for (const bucket of verticalGapBuckets.values()) {
-    bucket.sort((a, b) => {
-      const ax = geomMap.get(a.source)!.centerX;
-      const bx = geomMap.get(b.source)!.centerX;
-      return ax - bx;
-    });
+    bucket.sort((a, b) => geomMap.get(a.source)!.centerX - geomMap.get(b.source)!.centerX);
     const count = bucket.length;
     bucket.forEach((plan, idx) => {
       const src = geomMap.get(plan.source)!;
@@ -840,15 +893,11 @@ function buildLayoutGraph(
     });
   }
 
-  // 动态为每个节点的每个边收集连接端并按对端坐标排序均分端口百分比
-  type PortRef = {
-    plan: PlannedEdge;
-    isSource: boolean;
-    oppositeCoord: number;
-  };
-  const portBuckets = new Map<string, PortRef[]>();
+  // 按对端坐标从左到右/从上到下排序，把每条边分配到永不销毁的固定 5 槽位 Handle 上
+  type SlotRef = { plan: PlannedEdge; isSource: boolean; oppositeCoord: number };
+  const slotBuckets = new Map<string, SlotRef[]>();
 
-  const registerPortRef = (
+  const registerSlotRef = (
     nodeId: string,
     side: HandleSide,
     plan: PlannedEdge,
@@ -856,36 +905,28 @@ function buildLayoutGraph(
     oppositeGeom: NodeGeometry,
   ) => {
     const key = `${nodeId}::${side}`;
-    const list = portBuckets.get(key) ?? [];
+    const list = slotBuckets.get(key) ?? [];
     const oppositeCoord =
       side === 'top' || side === 'bottom' ? oppositeGeom.centerX : oppositeGeom.centerY;
     list.push({ plan, isSource, oppositeCoord });
-    portBuckets.set(key, list);
+    slotBuckets.set(key, list);
   };
 
   for (const plan of plannedEdges) {
-    const srcGeom = geomMap.get(plan.source)!;
-    const tgtGeom = geomMap.get(plan.target)!;
-    registerPortRef(plan.source, plan.srcSide, plan, true, tgtGeom);
-    registerPortRef(plan.target, plan.tgtSide, plan, false, srcGeom);
+    registerSlotRef(plan.source, plan.srcSide, plan, true, geomMap.get(plan.target)!);
+    registerSlotRef(plan.target, plan.tgtSide, plan, false, geomMap.get(plan.source)!);
   }
 
-  const portsByNode = new Map<string, PortSpec[]>();
-  for (const [key, refs] of portBuckets.entries()) {
+  const activeHandlesByNode = new Map<string, string[]>();
+  for (const [key, refs] of slotBuckets.entries()) {
     const [nodeId, side] = key.split('::') as [string, HandleSide];
     refs.sort((a, b) => a.oppositeCoord - b.oppositeCoord);
-    const n = refs.length;
-    const nodePorts = portsByNode.get(nodeId) ?? [];
+    const active = activeHandlesByNode.get(nodeId) ?? [];
 
     refs.forEach((ref, idx) => {
-      const percent = n === 1 ? 50 : Number((18 + (64 * idx) / (n - 1)).toFixed(1));
-      const handleId = `${side}-${ref.isSource ? 's' : 't'}-${idx}`;
-      nodePorts.push({
-        id: handleId,
-        side,
-        type: ref.isSource ? 'source' : 'target',
-        percent,
-      });
+      const slotIdx = pickSlotIndex(idx, refs.length);
+      const handleId = `${side}-${ref.isSource ? 's' : 't'}-${slotIdx}`;
+      active.push(handleId);
       if (ref.isSource) {
         ref.plan.sourceHandle = handleId;
       } else {
@@ -893,137 +934,20 @@ function buildLayoutGraph(
       }
     });
 
-    portsByNode.set(nodeId, nodePorts);
+    activeHandlesByNode.set(nodeId, active);
   }
 
-  // 计算焦点聚光灯状态：哪些节点/边处于高亮，哪些淡化
-  const activeNeighborNodes = new Set<string>();
-  const focusedEdgeObj = focusEdgeId ? plannedEdges.find((p) => p.id === focusEdgeId) ?? null : null;
-
-  if (focusNodeId) {
-    activeNeighborNodes.add(focusNodeId);
-    for (const p of plannedEdges) {
-      if (p.source === focusNodeId) activeNeighborNodes.add(p.target);
-      if (p.target === focusNodeId) activeNeighborNodes.add(p.source);
-    }
-  } else if (focusedEdgeObj) {
-    activeNeighborNodes.add(focusedEdgeObj.source);
-    activeNeighborNodes.add(focusedEdgeObj.target);
-  }
-
-  const hasFocus = focusNodeId !== null || focusedEdgeObj !== null;
-
-  // 若某个展开大模块内有子模块被聚焦，其所属大模块容器不能被淡化
-  const activeGroups = new Set<string>();
-  for (const nid of activeNeighborNodes) {
-    if (nid.startsWith('group::')) {
-      activeGroups.add(nid);
-    } else {
-      const g = nodeToGroup.get(nid);
-      if (g) activeGroups.add(`group::${g}`);
-    }
-  }
-
-  const flowNodes: Node[] = [];
-  for (const gd of groupDrafts) {
-    const highlighted = focusNodeId === gd.groupNodeId || activeNeighborNodes.has(gd.groupNodeId);
-    const dimmed = hasFocus && !highlighted && !activeGroups.has(gd.groupNodeId);
-    flowNodes.push({
-      id: gd.groupNodeId,
-      type: 'archGroup',
-      position: { x: gd.x, y: gd.y },
-      style: { width: gd.width, height: gd.height, cursor: 'pointer' },
-      data: {
-        groupId: gd.group.id,
-        layerLabel: `L${gd.layerIdx + 1}`,
-        label: gd.group.label,
-        summary: gd.group.summary,
-        childCount: gd.group.children.length,
-        isExpanded: gd.isExpanded,
-        colors: gd.colors,
-        ports: portsByNode.get(gd.groupNodeId) ?? [],
-        dimmed,
-        highlighted: focusNodeId === gd.groupNodeId,
-        onToggle: onToggleGroup,
-      } satisfies ArchGroupNodeData,
-    });
-  }
-
-  for (const cd of childDrafts) {
-    const highlighted = activeNeighborNodes.has(cd.child.id);
-    const dimmed = hasFocus && !highlighted;
-    flowNodes.push({
-      id: cd.child.id,
-      type: 'archChild',
-      parentId: cd.groupNodeId,
-      extent: 'parent',
-      position: { x: cd.relX, y: cd.relY },
-      style: { width: CHILD_W, height: CHILD_H, cursor: 'pointer' },
-      data: {
-        label: cd.child.label,
-        summary: cd.child.summary,
-        filePath: cd.child.filePath,
-        line: cd.child.line,
-        borderColor: cd.colors.border,
-        ports: portsByNode.get(cd.child.id) ?? [],
-        dimmed,
-        highlighted: focusNodeId === cd.child.id || highlighted,
-      } satisfies ArchChildNodeData,
-    });
-  }
-
-  const flowEdges: Edge[] = plannedEdges.map((plan) => {
-    let highlightRole: CorridorEdgeData['highlightRole'] = 'none';
-    if (focusNodeId) {
-      if (plan.target === focusNodeId) highlightRole = 'incoming';
-      else if (plan.source === focusNodeId) highlightRole = 'outgoing';
-      else highlightRole = 'dimmed';
-    } else if (focusedEdgeObj) {
-      highlightRole = plan.id === focusedEdgeObj.id ? 'selected' : 'dimmed';
-    }
-
-    const isHighlighted =
-      highlightRole === 'incoming' || highlightRole === 'outgoing' || highlightRole === 'selected';
-    const markerColor =
-      highlightRole === 'incoming'
-        ? '#2563eb'
-        : highlightRole === 'outgoing'
-          ? '#059669'
-          : highlightRole === 'selected'
-            ? '#4f46e5'
-            : '#94a3b8';
-
-    return {
-      id: plan.id,
-      source: plan.source,
-      target: plan.target,
-      sourceHandle: plan.sourceHandle,
-      targetHandle: plan.targetHandle,
-      type: 'corridor',
-      zIndex: isHighlighted ? 1015 : 1002,
-      markerEnd: {
-        type: MarkerType.ArrowClosed,
-        width: 15,
-        height: 15,
-        color: markerColor,
-      },
-      data: {
-        routeKind: plan.routeKind,
-        corridorCoord: plan.corridorCoord,
-        labelOffsetRatio: plan.labelOffsetRatio,
-        shortLabel: plan.shortLabel,
-        fullLabel: plan.fullLabel,
-        sourceLabel: plan.sourceLabel,
-        targetLabel: plan.targetLabel,
-        highlightRole,
-        // 默认仅高亮时显示标签，开启「标签全显」时所有边显示胶囊文字
-        showLabel: showAllLabels || isHighlighted,
-      } satisfies CorridorEdgeData,
-    };
-  });
-
-  return { nodes: flowNodes, edges: flowEdges };
+  return {
+    groupDrafts,
+    childDrafts,
+    plannedEdges,
+    activeHandlesByNode,
+    nodeToGroup,
+    labelByNodeId,
+  };
 }
+
+type FocusState = { kind: 'node'; id: string } | { kind: 'edge'; id: string } | null;
 
 interface InnerProps {
   data: ArchitectureGraphData;
@@ -1043,12 +967,8 @@ const ArchitectureGraphInner: React.FC<InnerProps> = ({ data }) => {
       : new Set<string>(),
   );
   const [showAllLabels, setShowAllLabels] = useState(false);
-
-  // 悬停即时预览 + 点击锁定焦点（点空白画布释放锁定）
-  const [hoveredNodeId, setHoveredNodeId] = useState<string | null>(null);
-  const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null);
-  const [lockedNodeId, setLockedNodeId] = useState<string | null>(null);
-  const [lockedEdgeId, setLockedEdgeId] = useState<string | null>(null);
+  // 单一焦点状态源：仅单击触发，彻底避免悬停闪烁与状态残留
+  const [focused, setFocused] = useState<FocusState>(null);
 
   const [selectedTarget, setSelectedTarget] = useState<
     | { kind: 'group'; group: MacroGroup }
@@ -1058,6 +978,7 @@ const ArchitectureGraphInner: React.FC<InnerProps> = ({ data }) => {
   >(() => (macroGroups[0] ? { kind: 'group', group: macroGroups[0] } : null));
 
   const toggleGroup = (groupId: string) => {
+    setFocused(null);
     setExpandedIds((prev) => {
       const next = new Set(prev);
       if (next.has(groupId)) next.delete(groupId);
@@ -1066,43 +987,182 @@ const ArchitectureGraphInner: React.FC<InnerProps> = ({ data }) => {
     });
   };
 
-  const expandAll = () => setExpandedIds(new Set(macroGroups.map((g) => g.id)));
+  const expandAll = () => {
+    setFocused(null);
+    setExpandedIds(new Set(macroGroups.map((g) => g.id)));
+  };
   const collapseAll = () => {
+    setFocused(null);
     setExpandedIds(new Set());
-    setLockedNodeId(null);
-    setLockedEdgeId(null);
   };
 
-  const effectiveFocusNodeId = hoveredNodeId ?? lockedNodeId;
-  const effectiveFocusEdgeId = effectiveFocusNodeId ? null : hoveredEdgeId ?? lockedEdgeId;
-
-  const { nodes, edges } = useMemo(
-    () =>
-      buildLayoutGraph(
-        data,
-        macroGroups,
-        expandedIds,
-        toggleGroup,
-        effectiveFocusNodeId,
-        effectiveFocusEdgeId,
-        showAllLabels,
-      ),
-    [data, macroGroups, expandedIds, effectiveFocusNodeId, effectiveFocusEdgeId, showAllLabels],
+  // 第一阶段缓存：仅随数据与展开集合重算几何位置与静态槽位
+  const baseLayout = useMemo(
+    () => computeBaseLayout(data, macroGroups, expandedIds),
+    [data, macroGroups, expandedIds],
   );
 
-  // 展开/收起导致节点动态端口数量变化时，主动通知 React Flow 重测全部节点 Handle 坐标并复位视角
-  useEffect(() => {
-    const ids = nodes.map((n) => n.id);
-    if (ids.length > 0) {
-      updateNodeInternals(ids);
+  // 第二阶段缓存：仅叠加聚焦高亮、淡化与流向动画，不重算布局坐标
+  const { nodes, edges, focusSummary } = useMemo(() => {
+    const focusNodeId = focused?.kind === 'node' ? focused.id : null;
+    const focusedEdgeObj =
+      focused?.kind === 'edge'
+        ? baseLayout.plannedEdges.find((p) => p.id === focused.id) ?? null
+        : null;
+
+    const activeNeighborNodes = new Set<string>();
+    let inCount = 0;
+    let outCount = 0;
+
+    if (focusNodeId) {
+      activeNeighborNodes.add(focusNodeId);
+      for (const p of baseLayout.plannedEdges) {
+        if (p.target === focusNodeId) {
+          activeNeighborNodes.add(p.source);
+          inCount += 1;
+        }
+        if (p.source === focusNodeId) {
+          activeNeighborNodes.add(p.target);
+          outCount += 1;
+        }
+      }
+    } else if (focusedEdgeObj) {
+      activeNeighborNodes.add(focusedEdgeObj.source);
+      activeNeighborNodes.add(focusedEdgeObj.target);
     }
-    const timer = window.setTimeout(() => {
-      void fitView({ padding: 0.16, duration: 220 });
-    }, 40);
-    return () => window.clearTimeout(timer);
-    // 仅在展开集合、全屏态或数据切换时刷新锚点与视角，避免悬停高亮触发抖动
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [expandedIds, isFullscreen, data, updateNodeInternals, fitView]);
+
+    const hasFocus = focusNodeId !== null || focusedEdgeObj !== null;
+    const activeGroups = new Set<string>();
+    for (const nid of activeNeighborNodes) {
+      if (nid.startsWith('group::')) {
+        activeGroups.add(nid);
+      } else {
+        const g = baseLayout.nodeToGroup.get(nid);
+        if (g) activeGroups.add(`group::${g}`);
+      }
+    }
+
+    const styledNodes: Node[] = [];
+    for (const gd of baseLayout.groupDrafts) {
+      const highlighted = focusNodeId === gd.groupNodeId || activeNeighborNodes.has(gd.groupNodeId);
+      const dimmed = hasFocus && !highlighted && !activeGroups.has(gd.groupNodeId);
+      styledNodes.push({
+        id: gd.groupNodeId,
+        type: 'archGroup',
+        position: { x: gd.x, y: gd.y },
+        style: { width: gd.width, height: gd.height, cursor: 'pointer' },
+        data: {
+          groupId: gd.group.id,
+          layerLabel: `L${gd.layerIdx + 1}`,
+          label: gd.group.label,
+          summary: gd.group.summary,
+          childCount: gd.group.children.length,
+          isExpanded: gd.isExpanded,
+          colors: gd.colors,
+          activeHandles: baseLayout.activeHandlesByNode.get(gd.groupNodeId) ?? [],
+          dimmed,
+          highlighted: focusNodeId === gd.groupNodeId,
+          onToggle: toggleGroup,
+        } satisfies ArchGroupNodeData,
+      });
+    }
+
+    for (const cd of baseLayout.childDrafts) {
+      const highlighted = activeNeighborNodes.has(cd.child.id);
+      const dimmed = hasFocus && !highlighted;
+      styledNodes.push({
+        id: cd.child.id,
+        type: 'archChild',
+        parentId: cd.groupNodeId,
+        extent: 'parent',
+        position: { x: cd.relX, y: cd.relY },
+        style: { width: cd.width, height: cd.height, cursor: 'pointer' },
+        data: {
+          label: cd.child.label,
+          summary: cd.child.summary,
+          filePath: cd.child.filePath,
+          line: cd.child.line,
+          borderColor: cd.colors.border,
+          activeHandles: baseLayout.activeHandlesByNode.get(cd.child.id) ?? [],
+          dimmed,
+          highlighted: focusNodeId === cd.child.id || highlighted,
+        } satisfies ArchChildNodeData,
+      });
+    }
+
+    const styledEdges: Edge[] = baseLayout.plannedEdges.map((plan) => {
+      let highlightRole: CorridorEdgeData['highlightRole'] = 'none';
+      if (focusNodeId) {
+        if (plan.target === focusNodeId) highlightRole = 'incoming';
+        else if (plan.source === focusNodeId) highlightRole = 'outgoing';
+        else highlightRole = 'dimmed';
+      } else if (focusedEdgeObj) {
+        highlightRole = plan.id === focusedEdgeObj.id ? 'selected' : 'dimmed';
+      }
+
+      const isHighlighted =
+        highlightRole === 'incoming' || highlightRole === 'outgoing' || highlightRole === 'selected';
+      const markerColor =
+        highlightRole === 'incoming'
+          ? '#2563eb'
+          : highlightRole === 'outgoing'
+            ? '#059669'
+            : highlightRole === 'selected'
+              ? '#4f46e5'
+              : '#94a3b8';
+
+      return {
+        id: plan.id,
+        source: plan.source,
+        target: plan.target,
+        sourceHandle: plan.sourceHandle,
+        targetHandle: plan.targetHandle,
+        type: 'corridor',
+        zIndex: isHighlighted ? 1015 : 1002,
+        markerEnd: {
+          type: MarkerType.ArrowClosed,
+          width: 15,
+          height: 15,
+          color: markerColor,
+        },
+        data: {
+          routeKind: plan.routeKind,
+          corridorCoord: plan.corridorCoord,
+          labelOffsetRatio: plan.labelOffsetRatio,
+          shortLabel: plan.shortLabel,
+          fullLabel: plan.fullLabel,
+          sourceLabel: plan.sourceLabel,
+          targetLabel: plan.targetLabel,
+          highlightRole,
+          showLabel: showAllLabels || isHighlighted,
+        } satisfies CorridorEdgeData,
+      };
+    });
+
+    let summaryText: string | null = null;
+    if (focusNodeId) {
+      const name = baseLayout.labelByNodeId.get(focusNodeId) ?? focusNodeId;
+      summaryText = `${name}（上游 ${inCount} · 下游 ${outCount}）`;
+    } else if (focusedEdgeObj) {
+      summaryText = `${focusedEdgeObj.sourceLabel} → ${focusedEdgeObj.targetLabel}`;
+    }
+
+    return { nodes: styledNodes, edges: styledEdges, focusSummary: summaryText };
+  }, [baseLayout, focused, showAllLabels]);
+
+  // 展开/收起导致容器尺寸变化后，在下一绘制帧重测节点尺寸与 Handle 坐标并居中视角
+  useEffect(() => {
+    const ids = baseLayout.groupDrafts.map((g) => g.groupNodeId);
+    const raf = window.requestAnimationFrame(() => {
+      if (ids.length > 0) {
+        updateNodeInternals(ids);
+      }
+      window.setTimeout(() => {
+        void fitView({ padding: 0.16, duration: 220 });
+      }, 40);
+    });
+    return () => window.cancelAnimationFrame(raf);
+  }, [baseLayout, isFullscreen, updateNodeInternals, fitView]);
 
   const allExpanded = macroGroups.length > 0 && expandedIds.size === macroGroups.length;
 
@@ -1110,15 +1170,31 @@ const ArchitectureGraphInner: React.FC<InnerProps> = ({ data }) => {
     <div className={isFullscreen ? 'flex min-h-0 flex-1 flex-col gap-2.5' : 'space-y-2.5'}>
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-600">
-          <span>悬停或点击任意模块/连线可聚焦追踪流向：</span>
-          <span className="inline-flex items-center gap-1 font-medium text-blue-700">
-            <span className="inline-block h-2 w-2 rounded-full bg-blue-600" />
-            上游输入
-          </span>
-          <span className="inline-flex items-center gap-1 font-medium text-emerald-700">
-            <span className="inline-block h-2 w-2 rounded-full bg-emerald-600" />
-            下游输出
-          </span>
+          {focusSummary ? (
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 font-medium text-blue-800">
+              <span>聚焦：{focusSummary}</span>
+              <button
+                type="button"
+                onClick={() => setFocused(null)}
+                className="inline-flex items-center gap-0.5 rounded-full bg-white px-1.5 py-0.2 text-[10px] text-blue-700 ring-1 ring-blue-200 hover:bg-blue-100"
+              >
+                <X className="h-3 w-3" />
+                恢复全览
+              </button>
+            </span>
+          ) : (
+            <>
+              <span>单击任意模块或连线可聚焦流向（点空白处恢复）：</span>
+              <span className="inline-flex items-center gap-1 font-medium text-blue-700">
+                <span className="inline-block h-2 w-2 rounded-full bg-blue-600" />
+                上游输入
+              </span>
+              <span className="inline-flex items-center gap-1 font-medium text-emerald-700">
+                <span className="inline-block h-2 w-2 rounded-full bg-emerald-600" />
+                下游输出
+              </span>
+            </>
+          )}
         </div>
 
         <div className="flex shrink-0 flex-wrap items-center gap-1 text-[11px]">
@@ -1181,22 +1257,18 @@ const ArchitectureGraphInner: React.FC<InnerProps> = ({ data }) => {
           edgeTypes={EDGE_TYPES}
           fitView
           fitViewOptions={{ padding: 0.16 }}
-          onPaneClick={() => {
-            setLockedNodeId(null);
-            setLockedEdgeId(null);
-          }}
-          onNodeMouseEnter={(_evt, node) => setHoveredNodeId(node.id)}
-          onNodeMouseLeave={() => setHoveredNodeId(null)}
-          onEdgeMouseEnter={(_evt, edge) => setHoveredEdgeId(edge.id)}
-          onEdgeMouseLeave={() => setHoveredEdgeId(null)}
+          onPaneClick={() => setFocused(null)}
           onNodeDoubleClick={(_evt, flowNode) => {
             if (flowNode.id.startsWith('group::')) {
               toggleGroup(flowNode.id.slice('group::'.length));
             }
           }}
           onNodeClick={(_evt, flowNode) => {
-            setLockedEdgeId(null);
-            setLockedNodeId((prev) => (prev === flowNode.id ? null : flowNode.id));
+            setFocused((prev) =>
+              prev?.kind === 'node' && prev.id === flowNode.id
+                ? null
+                : { kind: 'node', id: flowNode.id },
+            );
 
             if (flowNode.id.startsWith('group::')) {
               const gid = flowNode.id.slice('group::'.length);
@@ -1215,8 +1287,11 @@ const ArchitectureGraphInner: React.FC<InnerProps> = ({ data }) => {
             }
           }}
           onEdgeClick={(_evt, edge) => {
-            setLockedNodeId(null);
-            setLockedEdgeId((prev) => (prev === edge.id ? null : edge.id));
+            setFocused((prev) =>
+              prev?.kind === 'edge' && prev.id === edge.id
+                ? null
+                : { kind: 'edge', id: edge.id },
+            );
             const ed = edge.data as CorridorEdgeData | undefined;
             if (ed) {
               setSelectedTarget({
