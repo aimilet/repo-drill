@@ -153,6 +153,11 @@ body,
   padding: 2px 4px;
 }
 
+/* 保证架构图连线标签始终浮于子模块卡片之上，不被兄弟节点遮挡 */
+.arch-flow-canvas .react-flow__edgelabel-renderer {
+  z-index: 1005 !important;
+}
+
 /* 细滚动条 */
 ::-webkit-scrollbar {
   width: 7px;

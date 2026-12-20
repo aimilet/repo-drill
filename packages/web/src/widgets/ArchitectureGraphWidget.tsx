@@ -1,19 +1,23 @@
 /**
  * 原生交互组件：分层架构与依赖关系图（基于 @xyflow/react）。
- * 支持「宏观大模块分层概览」与「点击任意大模块原地展开/下钻子模块」，
- * 兼容新版 groups+nodes 分层协议与旧版平铺节点数据，使用正交 smoothstep 连线减少视觉杂乱。
+ * 支持「宏观大模块分层概览」与「点击任意大模块原地展开/下钻子模块」；
+ * 通过四向自定义连接点按相对位置智能选口（同排走左右水平直连，跨层走上下连接），
+ * 并结合宽松间距与高优先级标签层彻底消除中文连线文字被卡片遮挡的问题。
  */
 
 import type { ArchitectureGraphData } from '@codelearn/shared';
 import {
   Background,
   Controls,
+  Handle,
   MarkerType,
+  Position,
   ReactFlow,
   ReactFlowProvider,
   useReactFlow,
   type Edge,
   type Node,
+  type NodeProps,
 } from '@xyflow/react';
 import {
   ChevronDown,
@@ -36,6 +40,7 @@ const LAYER_PALETTE = [
   { bg: '#fff1f2', headerBg: '#ffe4e6', border: '#fda4af', text: '#881337', badge: '#e11d48' },
 ];
 
+type LayerColors = (typeof LAYER_PALETTE)[number];
 type ArchNodeItem = ArchitectureGraphData['nodes'][number];
 
 interface MacroGroup {
@@ -45,6 +50,131 @@ interface MacroGroup {
   layer: number;
   children: ArchNodeItem[];
 }
+
+interface ArchGroupNodeData extends Record<string, unknown> {
+  groupId: string;
+  layerLabel: string;
+  label: string;
+  summary?: string;
+  childCount: number;
+  isExpanded: boolean;
+  colors: LayerColors;
+  onToggle: (groupId: string) => void;
+}
+
+interface ArchChildNodeData extends Record<string, unknown> {
+  label: string;
+  summary?: string;
+  filePath?: string;
+  line?: number;
+  borderColor: string;
+}
+
+const SUBTLE_HANDLE_STYLE: React.CSSProperties = {
+  width: 6,
+  height: 6,
+  background: '#94a3b8',
+  border: '1.5px solid #ffffff',
+  opacity: 0.75,
+};
+
+/** 公共四向连接点集合：每个方向同时提供 source/target，供智能选口按最短路径连接 */
+const FourWayHandles: React.FC = () => (
+  <>
+    <Handle id="top-in" type="target" position={Position.Top} style={SUBTLE_HANDLE_STYLE} />
+    <Handle id="top-out" type="source" position={Position.Top} style={{ ...SUBTLE_HANDLE_STYLE, opacity: 0 }} />
+    <Handle id="bottom-out" type="source" position={Position.Bottom} style={SUBTLE_HANDLE_STYLE} />
+    <Handle id="bottom-in" type="target" position={Position.Bottom} style={{ ...SUBTLE_HANDLE_STYLE, opacity: 0 }} />
+    <Handle id="left-in" type="target" position={Position.Left} style={SUBTLE_HANDLE_STYLE} />
+    <Handle id="left-out" type="source" position={Position.Left} style={{ ...SUBTLE_HANDLE_STYLE, opacity: 0 }} />
+    <Handle id="right-out" type="source" position={Position.Right} style={SUBTLE_HANDLE_STYLE} />
+    <Handle id="right-in" type="target" position={Position.Right} style={{ ...SUBTLE_HANDLE_STYLE, opacity: 0 }} />
+  </>
+);
+
+/** 自定义宏观大模块容器节点 */
+const ArchGroupNode: React.FC<NodeProps<Node<ArchGroupNodeData>>> = ({ data }) => (
+  <div
+    className="h-full w-full rounded-xl p-3 text-left transition-shadow"
+    style={{
+      background: data.isExpanded ? data.colors.bg : data.colors.headerBg,
+      border: `1.5px solid ${data.colors.border}`,
+      boxShadow: '0 2px 6px rgba(15, 23, 42, 0.06)',
+    }}
+  >
+    <FourWayHandles />
+    <div className="flex items-center justify-between gap-2">
+      <div className="flex min-w-0 items-center gap-1.5">
+        <span
+          className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold text-white"
+          style={{ background: data.colors.badge }}
+        >
+          {data.layerLabel}
+        </span>
+        <span className="truncate text-xs font-bold" style={{ color: data.colors.text }}>
+          {data.label}
+        </span>
+      </div>
+      {data.childCount > 0 && (
+        <button
+          type="button"
+          onClick={(e) => {
+            e.stopPropagation();
+            data.onToggle(data.groupId);
+          }}
+          className="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-white/95 px-2 py-0.5 text-[10px] font-medium text-slate-700 ring-1 ring-slate-200 hover:bg-white"
+        >
+          {data.isExpanded ? (
+            <>
+              <ChevronDown className="h-3 w-3" />
+              收起
+            </>
+          ) : (
+            <>
+              <ChevronRight className="h-3 w-3" />
+              展开 ({data.childCount})
+            </>
+          )}
+        </button>
+      )}
+    </div>
+    {data.summary && (
+      <div className="mt-1.5 line-clamp-2 text-[11px] leading-relaxed text-slate-600">
+        {data.summary}
+      </div>
+    )}
+  </div>
+);
+
+/** 自定义子模块节点（带四向连接点，支持同排左右直连） */
+const ArchChildNode: React.FC<NodeProps<Node<ArchChildNodeData>>> = ({ data }) => (
+  <div
+    className="flex h-full w-full flex-col justify-center rounded-lg bg-white px-3 py-2 text-left"
+    style={{
+      border: `1.2px solid ${data.borderColor}`,
+      boxShadow: '0 1px 3px rgba(15, 23, 42, 0.06)',
+    }}
+  >
+    <FourWayHandles />
+    <div className="truncate text-xs font-semibold text-slate-800">{data.label}</div>
+    {data.summary ? (
+      <div className="mt-1 line-clamp-2 text-[10.5px] leading-snug text-slate-500">
+        {data.summary}
+      </div>
+    ) : data.filePath ? (
+      <div className="mt-1 truncate font-mono text-[10px] text-slate-500">
+        {data.filePath}
+        {data.line ? `:${data.line}` : ''}
+      </div>
+    ) : null}
+  </div>
+);
+
+/** 固定引用避免 React Flow 每次重渲染重建节点 */
+const NODE_TYPES = {
+  archGroup: ArchGroupNode,
+  archChild: ArchChildNode,
+};
 
 /** 将任意输入数据归一化为按 layer 分层的宏观大模块列表 */
 function normalizeMacroGroups(data: ArchitectureGraphData): MacroGroup[] {
@@ -84,7 +214,72 @@ function normalizeMacroGroups(data: ArchitectureGraphData): MacroGroup[] {
   return Array.from(groupMap.values()).sort((a, b) => a.layer - b.layer);
 }
 
-/** 根据当前展开状态生成层次分明的 React Flow 节点与正交边 */
+interface NodeGeometry {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  groupId: string;
+  row?: number;
+  col?: number;
+}
+
+/** 按起止节点的相对几何位置选择最短无绕圈连接点与线型 */
+function pickEdgeHandles(
+  src: NodeGeometry,
+  tgt: NodeGeometry,
+): { sourceHandle: string; targetHandle: string; edgeType: 'straight' | 'smoothstep' } {
+  // 1. 同一大模块内且位于同一排的子模块：直接走左右水平连线，绝不绕圈遮挡标题
+  if (
+    src.groupId === tgt.groupId &&
+    src.row !== undefined &&
+    tgt.row !== undefined &&
+    src.row === tgt.row &&
+    src.col !== undefined &&
+    tgt.col !== undefined
+  ) {
+    const adjacent = Math.abs(tgt.col - src.col) === 1;
+    if (tgt.col > src.col) {
+      return {
+        sourceHandle: 'right-out',
+        targetHandle: 'left-in',
+        edgeType: adjacent ? 'straight' : 'smoothstep',
+      };
+    }
+    return {
+      sourceHandle: 'left-out',
+      targetHandle: 'right-in',
+      edgeType: adjacent ? 'straight' : 'smoothstep',
+    };
+  }
+
+  // 2. 目标位于源下方：走下出 -> 上进
+  if (tgt.y >= src.y + src.height - 8) {
+    return { sourceHandle: 'bottom-out', targetHandle: 'top-in', edgeType: 'smoothstep' };
+  }
+
+  // 3. 目标位于源上方（反向回调/反馈流）：走上出 -> 下进
+  if (src.y >= tgt.y + tgt.height - 8) {
+    return { sourceHandle: 'top-out', targetHandle: 'bottom-in', edgeType: 'smoothstep' };
+  }
+
+  // 4. 同一水平层的两个并排大模块：走左右连线
+  if (tgt.x >= src.x) {
+    return { sourceHandle: 'right-out', targetHandle: 'left-in', edgeType: 'smoothstep' };
+  }
+  return { sourceHandle: 'left-out', targetHandle: 'right-in', edgeType: 'smoothstep' };
+}
+
+/** 截断过长连线标签，避免超出两卡片间距（完整文字保留在 edge.data.fullLabel 中） */
+function formatEdgeLabel(labels: string[]): { shortLabel?: string; fullLabel?: string } {
+  if (labels.length === 0) return {};
+  const fullLabel = labels.join(' / ');
+  const compact = labels.length === 1 ? labels[0] : `${labels[0]} +${labels.length - 1}`;
+  const shortLabel = compact.length > 9 ? `${compact.slice(0, 8)}…` : compact;
+  return { shortLabel, fullLabel };
+}
+
+/** 根据当前展开状态生成层次分明的 React Flow 节点与无遮挡连线 */
 function buildHierarchicalFlow(
   data: ArchitectureGraphData,
   macroGroups: MacroGroup[],
@@ -92,6 +287,7 @@ function buildHierarchicalFlow(
   onToggleGroup: (groupId: string) => void,
 ): { nodes: Node[]; edges: Edge[] } {
   const flowNodes: Node[] = [];
+  const geomMap = new Map<string, NodeGeometry>();
   const nodeToGroup = new Map<string, string>();
   for (const g of macroGroups) {
     for (const c of g.children) {
@@ -99,7 +295,6 @@ function buildHierarchicalFlow(
     }
   }
 
-  // 按 layer 归桶：同层横向并排，不同层自上而下排布
   const layerBuckets = new Map<number, MacroGroup[]>();
   for (const g of macroGroups) {
     const list = layerBuckets.get(g.layer) ?? [];
@@ -108,15 +303,15 @@ function buildHierarchicalFlow(
   }
   const sortedLayers = Array.from(layerBuckets.keys()).sort((a, b) => a - b);
 
-  const CHILD_W = 192;
-  const CHILD_H = 68;
-  const CHILD_GAP_X = 18;
-  const CHILD_GAP_Y = 16;
-  const PAD_X = 18;
-  const HEADER_H = 54;
-  const PAD_BOTTOM = 18;
-  const GROUP_GAP_X = 36;
-  const LAYER_GAP_Y = 58;
+  // 宽松间距：水平 104px 留白足够完整展示中文连线标签
+  const CHILD_W = 200;
+  const CHILD_H = 74;
+  const CHILD_GAP_X = 104;
+  const CHILD_GAP_Y = 48;
+  const PAD_X = 24;
+  const PAD_BOTTOM = 22;
+  const GROUP_GAP_X = 104;
+  const LAYER_GAP_Y = 76;
 
   let currentY = 24;
 
@@ -124,129 +319,91 @@ function buildHierarchicalFlow(
     const rowGroups = layerBuckets.get(layerNum)!;
     const colors = LAYER_PALETTE[layerIdx % LAYER_PALETTE.length];
 
-    // 先测算每个大模块的宽高，再做该层水平居中对齐
     const measured = rowGroups.map((g) => {
+      const headerH = g.summary ? (g.summary.length > 34 ? 78 : 66) : 48;
       const isExpanded = expandedIds.has(g.id) && g.children.length > 0;
       if (!isExpanded) {
-        return { group: g, isExpanded: false, width: 290, height: g.summary ? 96 : 74, cols: 1 };
+        return {
+          group: g,
+          isExpanded: false,
+          headerH,
+          width: 300,
+          height: g.summary ? 100 : 72,
+          cols: 1,
+        };
       }
       const cols = Math.min(3, Math.max(1, g.children.length));
       const rows = Math.ceil(g.children.length / cols);
-      const width = Math.max(290, PAD_X * 2 + cols * CHILD_W + (cols - 1) * CHILD_GAP_X);
-      const height = HEADER_H + rows * CHILD_H + (rows - 1) * CHILD_GAP_Y + PAD_BOTTOM;
-      return { group: g, isExpanded: true, width, height, cols };
+      const width = Math.max(300, PAD_X * 2 + cols * CHILD_W + (cols - 1) * CHILD_GAP_X);
+      const height = headerH + rows * CHILD_H + (rows - 1) * CHILD_GAP_Y + PAD_BOTTOM;
+      return { group: g, isExpanded: true, headerH, width, height, cols };
     });
 
     const totalRowWidth =
       measured.reduce((sum, m) => sum + m.width, 0) + (measured.length - 1) * GROUP_GAP_X;
-    let currentX = Math.max(24, (780 - totalRowWidth) / 2);
+    let currentX = Math.max(24, (900 - totalRowWidth) / 2);
     let maxRowHeight = 0;
 
     for (const m of measured) {
-      const { group, isExpanded, width, height, cols } = m;
+      const { group, isExpanded, headerH, width, height, cols } = m;
       const groupNodeId = `group::${group.id}`;
-      const childCount = group.children.length;
+
+      geomMap.set(groupNodeId, {
+        x: currentX,
+        y: currentY,
+        width,
+        height,
+        groupId: group.id,
+      });
 
       flowNodes.push({
         id: groupNodeId,
+        type: 'archGroup',
         position: { x: currentX, y: currentY },
+        style: { width, height, cursor: 'pointer' },
         data: {
-          label: (
-            <div className="w-full text-left">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex min-w-0 items-center gap-1.5">
-                  <span
-                    className="shrink-0 rounded px-1.5 py-0.5 text-[10px] font-bold text-white"
-                    style={{ background: colors.badge }}
-                  >
-                    L{layerIdx + 1}
-                  </span>
-                  <span className="truncate text-xs font-bold" style={{ color: colors.text }}>
-                    {group.label}
-                  </span>
-                </div>
-                {childCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onToggleGroup(group.id);
-                    }}
-                    className="inline-flex shrink-0 items-center gap-0.5 rounded-md bg-white/90 px-1.5 py-0.5 text-[10px] font-medium text-slate-700 ring-1 ring-slate-200 hover:bg-white"
-                  >
-                    {isExpanded ? (
-                      <>
-                        <ChevronDown className="h-3 w-3" />
-                        收起
-                      </>
-                    ) : (
-                      <>
-                        <ChevronRight className="h-3 w-3" />
-                        展开 ({childCount})
-                      </>
-                    )}
-                  </button>
-                )}
-              </div>
-              {group.summary && (
-                <div className="mt-1 line-clamp-2 text-[11px] leading-snug text-slate-600">
-                  {group.summary}
-                </div>
-              )}
-            </div>
-          ),
-        },
-        style: {
-          width,
-          height,
-          background: isExpanded ? colors.bg : colors.headerBg,
-          border: `1.5px solid ${colors.border}`,
-          borderRadius: 12,
-          padding: '10px 12px',
-          display: 'flex',
-          alignItems: 'flex-start',
-          boxShadow: '0 2px 6px rgba(15, 23, 42, 0.06)',
-          cursor: 'pointer',
-        },
+          groupId: group.id,
+          layerLabel: `L${layerIdx + 1}`,
+          label: group.label,
+          summary: group.summary,
+          childCount: group.children.length,
+          isExpanded,
+          colors,
+          onToggle: onToggleGroup,
+        } satisfies ArchGroupNodeData,
       });
 
       if (isExpanded) {
         group.children.forEach((child, cIdx) => {
           const col = cIdx % cols;
           const row = Math.floor(cIdx / cols);
+          const relX = PAD_X + col * (CHILD_W + CHILD_GAP_X);
+          const relY = headerH + row * (CHILD_H + CHILD_GAP_Y);
+
+          geomMap.set(child.id, {
+            x: currentX + relX,
+            y: currentY + relY,
+            width: CHILD_W,
+            height: CHILD_H,
+            groupId: group.id,
+            row,
+            col,
+          });
+
           flowNodes.push({
             id: child.id,
+            type: 'archChild',
             parentId: groupNodeId,
             extent: 'parent',
-            position: {
-              x: PAD_X + col * (CHILD_W + CHILD_GAP_X),
-              y: HEADER_H + row * (CHILD_H + CHILD_GAP_Y),
-            },
+            position: { x: relX, y: relY },
+            style: { width: CHILD_W, height: CHILD_H, cursor: 'pointer' },
             data: {
-              label: (
-                <div className="text-left">
-                  <div className="truncate text-xs font-semibold text-slate-800">{child.label}</div>
-                  {child.summary ? (
-                    <div className="mt-0.5 truncate text-[10px] text-slate-500">{child.summary}</div>
-                  ) : child.filePath ? (
-                    <div className="mt-0.5 truncate font-mono text-[10px] text-slate-500">
-                      {child.filePath}
-                      {child.line ? `:${child.line}` : ''}
-                    </div>
-                  ) : null}
-                </div>
-              ),
-            },
-            style: {
-              width: CHILD_W,
-              height: CHILD_H,
-              background: '#ffffff',
-              border: `1px solid ${colors.border}`,
-              borderRadius: 9,
-              padding: '8px 10px',
-              boxShadow: '0 1px 2px rgba(15, 23, 42, 0.05)',
-              cursor: 'pointer',
-            },
+              label: child.label,
+              summary: child.summary,
+              filePath: child.filePath,
+              line: child.line,
+              borderColor: colors.border,
+            } satisfies ArchChildNodeData,
           });
         });
       }
@@ -258,12 +415,9 @@ function buildHierarchicalFlow(
     currentY += maxRowHeight + LAYER_GAP_Y;
   });
 
-  // 构造连线：若起止节点所在大模块处于折叠态，自动聚合到大模块边界并去重，避免蜘蛛网连线
   const resolveEndpoint = (rawId: string): string | null => {
     const groupMatch = macroGroups.find((g) => g.id === rawId);
-    if (groupMatch) {
-      return `group::${groupMatch.id}`;
-    }
+    if (groupMatch) return `group::${groupMatch.id}`;
     const parentGroupId = nodeToGroup.get(rawId);
     if (!parentGroupId) return null;
     return expandedIds.has(parentGroupId) ? rawId : `group::${parentGroupId}`;
@@ -284,25 +438,36 @@ function buildHierarchicalFlow(
   }
 
   const flowEdges: Edge[] = Array.from(edgeBuckets.values()).map((eb, idx) => {
-    const labelList = Array.from(eb.labels);
-    const label =
-      labelList.length === 0
-        ? undefined
-        : labelList.length <= 2
-          ? labelList.join(' / ')
-          : `${labelList[0]} 等 ${labelList.length} 项`;
+    const srcGeom = geomMap.get(eb.source);
+    const tgtGeom = geomMap.get(eb.target);
+    const handles =
+      srcGeom && tgtGeom
+        ? pickEdgeHandles(srcGeom, tgtGeom)
+        : { sourceHandle: 'bottom-out', targetHandle: 'top-in', edgeType: 'smoothstep' as const };
+    const { shortLabel, fullLabel } = formatEdgeLabel(Array.from(eb.labels));
+
     return {
       id: `e_${idx}_${eb.source}_${eb.target}`,
       source: eb.source,
       target: eb.target,
-      type: 'smoothstep',
-      label,
-      markerEnd: { type: MarkerType.ArrowClosed, color: '#64748b' },
+      sourceHandle: handles.sourceHandle,
+      targetHandle: handles.targetHandle,
+      type: handles.edgeType,
+      // 抬高连线层级高于 parentId 子节点默认 1000，确保组内连线和文字永不被白卡遮挡
+      zIndex: 1002,
+      label: shortLabel,
+      data: { fullLabel },
+      markerEnd: { type: MarkerType.ArrowClosed, width: 16, height: 16, color: '#475569' },
       style: { stroke: '#64748b', strokeWidth: 1.6 },
-      labelStyle: { fontSize: 11, fill: '#334155', fontWeight: 500 },
-      labelBgStyle: { fill: '#ffffff', fillOpacity: 0.92 },
-      labelBgPadding: [4, 2] as [number, number],
-      labelBgBorderRadius: 4,
+      labelStyle: { fontSize: 11, fill: '#1e293b', fontWeight: 500 },
+      labelBgStyle: {
+        fill: '#ffffff',
+        fillOpacity: 0.96,
+        stroke: '#cbd5e1',
+        strokeWidth: 0.8,
+      },
+      labelBgPadding: [6, 3] as [number, number],
+      labelBgBorderRadius: 6,
     };
   });
 
@@ -320,7 +485,6 @@ const ArchitectureGraphInner: React.FC<InnerProps> = ({ data }) => {
   const { fitView } = useReactFlow();
 
   const macroGroups = useMemo(() => normalizeMacroGroups(data), [data]);
-  // 只有 1 个分组且节点很少时默认展开，多分组时默认折叠为清爽宏观视图
   const [expandedIds, setExpandedIds] = useState<Set<string>>(() =>
     macroGroups.length === 1 && data.nodes.length <= 6
       ? new Set([macroGroups[0].id])
@@ -329,6 +493,7 @@ const ArchitectureGraphInner: React.FC<InnerProps> = ({ data }) => {
   const [selectedTarget, setSelectedTarget] = useState<
     | { kind: 'group'; group: MacroGroup }
     | { kind: 'node'; node: ArchNodeItem }
+    | { kind: 'edge'; label: string }
     | null
   >(() => (macroGroups[0] ? { kind: 'group', group: macroGroups[0] } : null));
 
@@ -349,13 +514,12 @@ const ArchitectureGraphInner: React.FC<InnerProps> = ({ data }) => {
     [data, macroGroups, expandedIds],
   );
 
-  // 展开/收起模块后自动调整视角，保证所有大模块清晰居中
   useEffect(() => {
     const timer = window.setTimeout(() => {
-      void fitView({ padding: 0.18, duration: 220 });
+      void fitView({ padding: 0.16, duration: 220 });
     }, 30);
     return () => window.clearTimeout(timer);
-  }, [expandedIds, fitView]);
+  }, [expandedIds, isFullscreen, fitView]);
 
   const allExpanded = macroGroups.length > 0 && expandedIds.size === macroGroups.length;
 
@@ -391,7 +555,7 @@ const ArchitectureGraphInner: React.FC<InnerProps> = ({ data }) => {
           </button>
           <button
             type="button"
-            onClick={() => void fitView({ padding: 0.18, duration: 220 })}
+            onClick={() => void fitView({ padding: 0.16, duration: 220 })}
             className="rounded-md border border-slate-200 bg-white p-1 text-slate-600 hover:bg-slate-100"
             title="复位自适应视角"
           >
@@ -401,15 +565,16 @@ const ArchitectureGraphInner: React.FC<InnerProps> = ({ data }) => {
       </div>
 
       <div
-        className={`w-full overflow-hidden rounded-lg border border-slate-200 bg-slate-50 ${
-          isFullscreen ? 'min-h-0 flex-1' : 'h-[400px]'
+        className={`arch-flow-canvas w-full overflow-hidden rounded-lg border border-slate-200 bg-slate-50 ${
+          isFullscreen ? 'min-h-0 flex-1' : 'h-[420px]'
         }`}
       >
         <ReactFlow
           nodes={nodes}
           edges={edges}
+          nodeTypes={NODE_TYPES}
           fitView
-          fitViewOptions={{ padding: 0.18 }}
+          fitViewOptions={{ padding: 0.16 }}
           onNodeClick={(_evt, flowNode) => {
             if (flowNode.id.startsWith('group::')) {
               const gid = flowNode.id.slice('group::'.length);
@@ -428,16 +593,27 @@ const ArchitectureGraphInner: React.FC<InnerProps> = ({ data }) => {
               }
             }
           }}
+          onEdgeClick={(_evt, edge) => {
+            const full = (edge.data as { fullLabel?: string } | undefined)?.fullLabel;
+            if (full) {
+              setSelectedTarget({ kind: 'edge', label: full });
+            }
+          }}
         >
           <Background gap={18} size={1} color="#e2e8f0" />
           <Controls showInteractive={false} />
         </ReactFlow>
       </div>
 
-      {/* 底部选中模块详情条 */}
+      {/* 底部选中大模块 / 子模块 / 连线详情条 */}
       {selectedTarget && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs">
-          {selectedTarget.kind === 'group' ? (
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs">
+          {selectedTarget.kind === 'edge' ? (
+            <div className="text-slate-700">
+              <span className="font-semibold text-slate-900">连线关系：</span>
+              {selectedTarget.label}
+            </div>
+          ) : selectedTarget.kind === 'group' ? (
             <>
               <div className="min-w-0">
                 <span className="font-semibold text-slate-900">
