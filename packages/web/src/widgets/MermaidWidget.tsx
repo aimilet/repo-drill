@@ -90,11 +90,12 @@ export const MermaidWidget: React.FC<Props> = ({ code, onError }) => {
       try {
         const { svg } = await mermaid.render(`mmd_${uid}_${Date.now()}`, code);
         if (!cancelled) {
-          // 放行 svg/html profile、foreignObject 与 xmlns 命名空间，保留中文标签同时继续剥离 script/事件属性
+          // 对齐 mermaid.core.mjs 官方净化配置：必须显式声明 HTML_INTEGRATION_POINTS.foreignobject，否则 DOMPurify 3.x 会剥离 foreignObject 内所有中文标签
           const sanitized = DOMPurify.sanitize(svg, {
             USE_PROFILES: { svg: true, svgFilters: true, html: true },
-            ADD_TAGS: ['foreignObject'],
-            ADD_ATTR: ['xmlns'],
+            ADD_TAGS: ['foreignObject', 'foreignobject'],
+            ADD_ATTR: ['xmlns', 'dominant-baseline'],
+            HTML_INTEGRATION_POINTS: { foreignobject: true },
           });
           setSvgDims(extractSvgDimensions(sanitized));
           setSvgHtml(sanitized);
