@@ -1,0 +1,442 @@
+/**
+ * 工作台全局状态管理（Zustand）。
+ * 统一协调项目切换、多会话管理、流式对话与组件增量更新、右侧源码查看器联动及知识板钉选。
+ */
+
+import type {
+  AgentEngine,
+  AppSettingsDTO,
+  EnvCheckResult,
+  FileContentDTO,
+  MessageDTO,
+  PinnedWidgetDTO,
+  ProjectDTO,
+  SessionDTO,
+  ToolActivityItem,
+  WidgetBlockDTO,
+  WidgetKind,
+  WidgetMode,
+} from '@codelearn/shared';
+import { create } from 'zustand';
+import { api } from '../lib/api';
+
+interface CodePanelState {
+  open: boolean;
+  loading: boolean;
+  error: string | null;
+  file: FileContentDTO | null;
+  highlightStart: number | null;
+  highlightEnd: number | null;
+}
+
+interface StreamingState {
+  active: boolean;
+  sessionId: string | null;
+  markdown: string;
+  tools: ToolActivityItem[];
+  widgets: WidgetBlockDTO[];
+  error: string | null;
+}
+
+interface WorkbenchStore {
+  env: EnvCheckResult | null;
+  settings: AppSettingsDTO | null;
+  projects: ProjectDTO[];
+  activeProjectId: string | null;
+  sessions: SessionDTO[];
+  activeSessionId: string | null;
+  messages: MessageDTO[];
+  pins: PinnedWidgetDTO[];
+  codePanel: CodePanelState;
+  streaming: StreamingState;
+  streamAbortController: AbortController | null;
+  toast: string | null;
+
+  bootstrap: () => Promise<void>;
+  refreshEnv: () => Promise<void>;
+  updateSettings: (patch: Parameters<typeof api.updateSettings>[0]) => Promise<void>;
+  selectProject: (projectId: string) => Promise<void>;
+  onProjectAdded: (project: ProjectDTO) => Promise<void>;
+  removeProject: (projectId: string) => Promise<void>;
+  replaceProjectMeta: (project: ProjectDTO) => void;
+  createSession: (engine: AgentEngine, readOnly: boolean, title?: string) => Promise<SessionDTO | null>;
+  selectSession: (sessionId: string) => Promise<void>;
+  deleteSession: (sessionId: string) => Promise<void>;
+  sendPrompt: (prompt: string) => Promise<void>;
+  abortStream: () => Promise<void>;
+  openFile: (filePath: string, startLine?: number, endLine?: number) => Promise<void>;
+  closeCodePanel: () => void;
+  pinWidget: (input: {
+    title: string;
+    mode: WidgetMode;
+    kind: WidgetKind;
+    payload: string;
+    messageId?: string | null;
+  }) => Promise<void>;
+  deletePin: (pinId: string) => Promise<void>;
+  showToast: (msg: string) => void;
+}
+
+const initialCodePanel: CodePanelState = {
+  open: false,
+  loading: false,
+  error: null,
+  file: null,
+  highlightStart: null,
+  highlightEnd: null,
+};
+
+const initialStreaming: StreamingState = {
+  active: false,
+  sessionId: null,
+  markdown: '',
+  tools: [],
+  widgets: [],
+  error: null,
+};
+
+export const useWorkbenchStore = create<WorkbenchStore>((set, get) => ({
+  env: null,
+  settings: null,
+  projects: [],
+  activeProjectId: null,
+  sessions: [],
+  activeSessionId: null,
+  messages: [],
+  pins: [],
+  codePanel: initialCodePanel,
+  streaming: initialStreaming,
+  streamAbortController: null,
+  toast: null,
+
+  showToast(msg) {
+    set({ toast: msg });
+    window.setTimeout(() => {
+      if (get().toast === msg) {
+        set({ toast: null });
+      }
+    }, 2800);
+  },
+
+  async bootstrap() {
+    const [env, settings, projects] = await Promise.all([
+      api.checkEnv(),
+      api.getSettings(),
+      api.listProjects(),
+    ]);
+    set({ env, settings, projects });
+    if (projects.length > 0) {
+      await get().selectProject(projects[0].id);
+    }
+  },
+
+  async refreshEnv() {
+    const env = await api.checkEnv();
+    set({ env });
+  },
+
+  async updateSettings(patch) {
+    const updated = await api.updateSettings(patch);
+    set({ settings: updated });
+    get().showToast('设置已保存');
+  },
+
+  async selectProject(projectId) {
+    if (get().streaming.active) {
+      await get().abortStream();
+    }
+    set({
+      activeProjectId: projectId,
+      sessions: [],
+      activeSessionId: null,
+      messages: [],
+      pins: [],
+      codePanel: initialCodePanel,
+      streaming: initialStreaming,
+    });
+
+    const [sessions, pins] = await Promise.all([
+      api.listSessions(projectId),
+      api.listPins(projectId),
+    ]);
+    set({ sessions, pins });
+
+    if (sessions.length > 0) {
+      await get().selectSession(sessions[0].id);
+    } else {
+      const settings = get().settings;
+      const engine = settings?.defaultEngine ?? 'claude';
+      const readOnly = settings?.defaultReadOnly ?? true;
+      await get().createSession(engine, readOnly);
+    }
+  },
+
+  async onProjectAdded(project) {
+    set((state) => ({
+      projects: [project, ...state.projects.filter((p) => p.id !== project.id)],
+    }));
+    await get().selectProject(project.id);
+    get().showToast(`已打开项目：${project.name}`);
+  },
+
+  async removeProject(projectId) {
+    await api.deleteProject(projectId);
+    const remaining = get().projects.filter((p) => p.id !== projectId);
+    set({ projects: remaining });
+    if (get().activeProjectId === projectId) {
+      if (remaining.length > 0) {
+        await get().selectProject(remaining[0].id);
+      } else {
+        set({
+          activeProjectId: null,
+          sessions: [],
+          activeSessionId: null,
+          messages: [],
+          pins: [],
+          codePanel: initialCodePanel,
+        });
+      }
+    }
+  },
+
+  replaceProjectMeta(project) {
+    set((state) => ({
+      projects: state.projects.map((p) => (p.id === project.id ? project : p)),
+    }));
+  },
+
+  async createSession(engine, readOnly, title) {
+    const projectId = get().activeProjectId;
+    if (!projectId) return null;
+    const session = await api.createSession(projectId, engine, readOnly, title);
+    set((state) => ({
+      sessions: [session, ...state.sessions],
+      activeSessionId: session.id,
+      messages: [],
+      streaming: initialStreaming,
+    }));
+    return session;
+  },
+
+  async selectSession(sessionId) {
+    if (get().streaming.active && get().streaming.sessionId !== sessionId) {
+      await get().abortStream();
+    }
+    const messages = await api.listMessages(sessionId);
+    set({ activeSessionId: sessionId, messages, streaming: initialStreaming });
+  },
+
+  async deleteSession(sessionId) {
+    await api.deleteSession(sessionId);
+    const remaining = get().sessions.filter((s) => s.id !== sessionId);
+    set({ sessions: remaining });
+    if (get().activeSessionId === sessionId) {
+      if (remaining.length > 0) {
+        await get().selectSession(remaining[0].id);
+      } else {
+        set({ activeSessionId: null, messages: [] });
+      }
+    }
+  },
+
+  async sendPrompt(rawPrompt) {
+    const prompt = rawPrompt.trim();
+    if (!prompt) return;
+
+    let sessionId = get().activeSessionId;
+    if (!sessionId) {
+      const settings = get().settings;
+      const created = await get().createSession(
+        settings?.defaultEngine ?? 'claude',
+        settings?.defaultReadOnly ?? true,
+      );
+      if (!created) return;
+      sessionId = created.id;
+    }
+
+    const optimisticUserMsg: MessageDTO = {
+      id: `local_${Date.now()}`,
+      sessionId,
+      role: 'user',
+      contentMarkdown: prompt,
+      toolLogs: [],
+      widgets: [],
+      createdAt: new Date().toISOString(),
+    };
+
+    const controller = new AbortController();
+    set((state) => ({
+      messages: [...state.messages, optimisticUserMsg],
+      streamAbortController: controller,
+      streaming: {
+        active: true,
+        sessionId,
+        markdown: '',
+        tools: [],
+        widgets: [],
+        error: null,
+      },
+    }));
+
+    try {
+      await api.sendMessageStream(
+        sessionId,
+        prompt,
+        (evt) => {
+          set((state) => {
+            const st = state.streaming;
+            if (evt.type === 'text_delta') {
+              return { streaming: { ...st, markdown: st.markdown + evt.delta } };
+            }
+            if (evt.type === 'tool_activity') {
+              const exists = st.tools.some((t) => t.id === evt.id);
+              const tools = exists
+                ? st.tools.map((t) =>
+                    t.id === evt.id
+                      ? {
+                          ...t,
+                          tool: evt.tool === 'Tool' ? t.tool : evt.tool,
+                          target: evt.target ?? t.target,
+                          status: evt.status,
+                        }
+                      : t,
+                  )
+                : [...st.tools, { id: evt.id, tool: evt.tool, target: evt.target, status: evt.status }];
+              return { streaming: { ...st, tools } };
+            }
+            if (evt.type === 'widget_start') {
+              return {
+                streaming: {
+                  ...st,
+                  widgets: [
+                    ...st.widgets,
+                    { id: evt.id, mode: evt.mode, kind: evt.kind, payload: '', complete: false },
+                  ],
+                },
+              };
+            }
+            if (evt.type === 'widget_delta') {
+              return {
+                streaming: {
+                  ...st,
+                  widgets: st.widgets.map((w) =>
+                    w.id === evt.id ? { ...w, payload: w.payload + evt.chunk } : w,
+                  ),
+                },
+              };
+            }
+            if (evt.type === 'widget_end') {
+              return {
+                streaming: {
+                  ...st,
+                  widgets: st.widgets.map((w) => (w.id === evt.id ? { ...w, complete: true } : w)),
+                },
+              };
+            }
+            if (evt.type === 'error') {
+              return { streaming: { ...st, error: evt.message } };
+            }
+            return state;
+          });
+        },
+        controller.signal,
+      );
+    } catch (err) {
+      if (!(err instanceof DOMException && err.name === 'AbortError')) {
+        set((state) => ({
+          streaming: {
+            ...state.streaming,
+            error: err instanceof Error ? err.message : String(err),
+          },
+        }));
+      }
+    } finally {
+      const latestError = get().streaming.error;
+      const projectId = get().activeProjectId;
+      // 刷新数据库中的完整消息与更新后的会话标题/externalSessionId
+      const [messages, sessions] = await Promise.all([
+        api.listMessages(sessionId),
+        projectId ? api.listSessions(projectId) : Promise.resolve(get().sessions),
+      ]);
+      set({
+        messages,
+        sessions,
+        streamAbortController: null,
+        streaming: { ...initialStreaming, error: latestError },
+      });
+    }
+  },
+
+  async abortStream() {
+    const { streaming, streamAbortController } = get();
+    if (streaming.sessionId) {
+      await api.abortSession(streaming.sessionId).catch(() => {});
+    }
+    streamAbortController?.abort();
+    set({ streamAbortController: null, streaming: initialStreaming });
+  },
+
+  async openFile(filePath, startLine, endLine) {
+    const projectId = get().activeProjectId;
+    if (!projectId) return;
+    set((state) => ({
+      codePanel: {
+        ...state.codePanel,
+        open: true,
+        loading: true,
+        error: null,
+        highlightStart: startLine ?? null,
+        highlightEnd: endLine ?? startLine ?? null,
+      },
+    }));
+    try {
+      const file = await api.readFile(projectId, filePath);
+      set({
+        codePanel: {
+          open: true,
+          loading: false,
+          error: null,
+          file,
+          highlightStart: startLine ?? null,
+          highlightEnd: endLine ?? startLine ?? null,
+        },
+      });
+    } catch (err) {
+      set({
+        codePanel: {
+          open: true,
+          loading: false,
+          error: err instanceof Error ? err.message : String(err),
+          file: null,
+          highlightStart: null,
+          highlightEnd: null,
+        },
+      });
+    }
+  },
+
+  closeCodePanel() {
+    set((state) => ({ codePanel: { ...state.codePanel, open: false } }));
+  },
+
+  async pinWidget(input) {
+    const projectId = get().activeProjectId;
+    if (!projectId) return;
+    const pin = await api.createPin(projectId, {
+      sessionId: get().activeSessionId,
+      messageId: input.messageId ?? null,
+      title: input.title,
+      mode: input.mode,
+      kind: input.kind,
+      payload: input.payload,
+    });
+    set((state) => ({ pins: [pin, ...state.pins] }));
+    get().showToast(`已钉选到知识板：${pin.title}`);
+  },
+
+  async deletePin(pinId) {
+    await api.deletePin(pinId);
+    set((state) => ({ pins: state.pins.filter((p) => p.id !== pinId) }));
+    get().showToast('已移除钉选卡片');
+  },
+}));

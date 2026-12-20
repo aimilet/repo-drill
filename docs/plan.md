@@ -205,10 +205,10 @@ export type AgentEvent =
 
 ### 4.1 技术栈
 
-全栈 TypeScript（`pnpm` Monorepo），依赖精简：
+全栈 TypeScript（`npm workspaces` Monorepo），依赖精简且免原生 C++ 编译：
 
-- **前端（`packages/web`）**：React 19 + Vite + TypeScript + Tailwind CSS + Zustand + Shiki（源码高亮）+ `@xyflow/react`（架构图）+ ECharts + Mermaid
-- **后端（`packages/server`）**：Node.js 22+ + Fastify + TypeScript + `better-sqlite3` + SSE（`text/event-stream`）
+- **前端（`packages/web`）**：React 18 + Vite 5 + TypeScript + Tailwind CSS + Zustand + Shiki（源码高亮）+ `@xyflow/react`（架构图）+ ECharts + Mermaid + Marked/DOMPurify
+- **后端（`packages/server`）**：Node.js 22 LTS + Fastify 4 + TypeScript + `sql.js`（纯 WASM SQLite，规避 WSL2 跨盘原生编译问题，原子重命名落盘）+ SSE（`text/event-stream`）
 - **共享层（`packages/shared`）**：前后端共用 DTO、SSE `AgentEvent` 与 Widget Schema 类型定义及 Zod 校验
 
 ### 4.2 目录结构

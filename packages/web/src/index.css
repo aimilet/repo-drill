@@ -1,0 +1,150 @@
+/**
+ * 全局样式表：引入 Tailwind 基础层、React Flow 样式及对话 Markdown 排版规则。
+ */
+@import '@xyflow/react/dist/style.css';
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+}
+
+/* 对话内 Markdown 排版 */
+.prose-learn {
+  font-size: 0.925rem;
+  line-height: 1.7;
+  color: #1e293b;
+}
+
+.prose-learn h1,
+.prose-learn h2,
+.prose-learn h3 {
+  font-weight: 600;
+  color: #0f172a;
+  margin-top: 1.1em;
+  margin-bottom: 0.45em;
+}
+
+.prose-learn h1 {
+  font-size: 1.25rem;
+}
+
+.prose-learn h2 {
+  font-size: 1.1rem;
+}
+
+.prose-learn h3 {
+  font-size: 0.98rem;
+}
+
+.prose-learn p {
+  margin-bottom: 0.65em;
+}
+
+.prose-learn ul,
+.prose-learn ol {
+  padding-left: 1.4em;
+  margin-bottom: 0.7em;
+}
+
+.prose-learn ul {
+  list-style-type: disc;
+}
+
+.prose-learn ol {
+  list-style-type: decimal;
+}
+
+.prose-learn li {
+  margin-bottom: 0.25em;
+}
+
+.prose-learn code {
+  background: #f1f5f9;
+  color: #0f172a;
+  padding: 0.12em 0.35em;
+  border-radius: 5px;
+  font-size: 0.85em;
+}
+
+.prose-learn pre {
+  background: #0f172a;
+  color: #e2e8f0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  overflow-x: auto;
+  margin: 0.75em 0;
+}
+
+.prose-learn pre code {
+  background: transparent;
+  color: inherit;
+  padding: 0;
+}
+
+.prose-learn blockquote {
+  border-left: 3px solid #cbd5e1;
+  padding-left: 12px;
+  color: #475569;
+  margin: 0.75em 0;
+}
+
+.prose-learn table {
+  width: 100%;
+  border-collapse: collapse;
+  margin: 0.75em 0;
+  font-size: 0.85rem;
+}
+
+.prose-learn th,
+.prose-learn td {
+  border: 1px solid #e2e8f0;
+  padding: 6px 10px;
+  text-align: left;
+}
+
+.prose-learn th {
+  background: #f8fafc;
+  font-weight: 600;
+}
+
+/* 对话中可点击跳转源码的文件路径徽章 */
+.file-cite-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  background: #eff6ff;
+  color: #1d4ed8;
+  border: 1px solid #bfdbfe;
+  border-radius: 5px;
+  padding: 0 5px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.82em;
+  cursor: pointer;
+  transition: background 0.15s ease;
+}
+
+.file-cite-btn:hover {
+  background: #dbeafe;
+}
+
+/* 细滚动条 */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-thumb {
+  background: #cbd5e1;
+  border-radius: 9999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: #94a3b8;
+}
