@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
 import type { GitRefsDTO } from '@codelearn/shared';
-import { expandHomeDir } from './settingsService.js';
+import { listQuickRootDirectories, normalizeUserPath, type QuickRootDir } from './pathUtils.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -177,7 +177,7 @@ export async function cloneGithubRepository(options: {
   onProgress?: (stage: string, message: string) => void;
 }): Promise<{ localPath: string; parsed: ParsedGithubRepo; gitInfo: LocalGitInfo; reused: boolean }> {
   const parsed = parseGithubRepoInput(options.repoInput);
-  const rootDir = path.resolve(expandHomeDir(options.workspaceRoot));
+  const rootDir = normalizeUserPath(options.workspaceRoot);
   const targetDir = path.resolve(rootDir, parsed.owner, parsed.repo);
 
   // 确保目标目录严格落在工作根目录之下
@@ -321,13 +321,14 @@ export async function pullGitRepo(localPath: string, token: string | null): Prom
   return inspectLocalGitInfo(localPath);
 }
 
-/** 供前端目录选择器使用的本机目录浏览函数 */
+/** 供前端目录选择器使用的本机目录浏览函数（自动识别 Windows 路径并返回快捷盘符列表） */
 export function browseLocalDirectories(rawDir?: string): {
   currentPath: string;
   parentPath: string | null;
+  quickRoots: QuickRootDir[];
   directories: Array<{ name: string; path: string }>;
 } {
-  const target = rawDir && rawDir.trim().length > 0 ? path.resolve(expandHomeDir(rawDir.trim())) : os.homedir();
+  const target = rawDir && rawDir.trim().length > 0 ? normalizeUserPath(rawDir) : os.homedir();
   if (!fs.existsSync(target) || !fs.statSync(target).isDirectory()) {
     throw new Error(`目录不存在或不可访问：${target}`);
   }
@@ -345,6 +346,7 @@ export function browseLocalDirectories(rawDir?: string): {
   return {
     currentPath: target,
     parentPath: parent !== target ? parent : null,
+    quickRoots: listQuickRootDirectories(),
     directories,
   };
 }

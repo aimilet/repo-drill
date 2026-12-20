@@ -145,9 +145,12 @@ export type AgentEvent =
 原生组件 JSON Schema 概览（以 `architecture-graph` 和 `sequence-stepper` 为例）：
 
 ```json
-// widget:architecture-graph
+// widget:architecture-graph（支持宏观大模块 groups 分层与点击下钻子模块）
 {
   "title": "HTTP 请求分发架构",
+  "groups": [
+    { "id": "http", "label": "接入与路由层", "summary": "接收请求并完成路径匹配", "layer": 0 }
+  ],
   "nodes": [
     { "id": "entry", "label": "Server Entry", "group": "http", "filePath": "src/index.ts", "line": 12 }
   ],

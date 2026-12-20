@@ -10,6 +10,7 @@ const UpdateSettingsSchema = z.object({
   workspaceRoot: z.string().min(1).max(500).optional(),
   defaultEngine: z.enum(['claude', 'codex']).optional(),
   defaultReadOnly: z.boolean().optional(),
+  defaultLearningStyle: z.enum(['plain', 'architecture', 'code']).optional(),
   githubAuthMode: z.enum(['auto', 'gh', 'pat', 'none']).optional(),
   githubPat: z.string().max(500).nullable().optional(),
 });

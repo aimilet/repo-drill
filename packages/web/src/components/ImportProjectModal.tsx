@@ -24,8 +24,27 @@ export const ImportProjectModal: React.FC<Props> = ({ open, onClose }) => {
   const [customName, setCustomName] = useState('');
   const [browsePath, setBrowsePath] = useState('');
   const [parentPath, setParentPath] = useState<string | null>(null);
+  const [quickRoots, setQuickRoots] = useState<Array<{ label: string; path: string }>>([]);
   const [dirs, setDirs] = useState<Array<{ name: string; path: string }>>([]);
   const [browseLoading, setBrowseLoading] = useState(false);
+
+  /** 在前端实时预览 Windows 路径对应的 WSL 挂载路径，方便用户确认 */
+  const previewWindowsMapping = (raw: string): string | null => {
+    const cleaned = raw.trim().replace(/^["']|["']$/g, '').trim();
+    const driveMatch = /^([A-Za-z]):(?:[\\/](.*))?$/.exec(cleaned);
+    if (driveMatch) {
+      const drive = driveMatch[1].toLowerCase();
+      const rest = (driveMatch[2] ?? '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+      return rest ? `/mnt/${drive}/${rest}` : `/mnt/${drive}`;
+    }
+    const uncMatch = /^\\\\(?:wsl\.localhost|wsl\$)\\[^\\]+(?:\\(.*))?$/i.exec(cleaned);
+    if (uncMatch) {
+      const rest = (uncMatch[1] ?? '').replace(/\\/g, '/').replace(/^\/+/, '');
+      return rest ? `/${rest}` : '/';
+    }
+    return null;
+  };
+  const mappedPreview = previewWindowsMapping(localPath);
 
   // GitHub 克隆模式状态
   const [repoInput, setRepoInput] = useState('');
@@ -43,6 +62,7 @@ export const ImportProjectModal: React.FC<Props> = ({ open, onClose }) => {
       const res = await api.browseDirs(dir);
       setBrowsePath(res.currentPath);
       setParentPath(res.parentPath);
+      setQuickRoots(res.quickRoots ?? []);
       setDirs(res.directories);
       setLocalPath(res.currentPath);
     } catch (err) {
@@ -176,15 +196,30 @@ export const ImportProjectModal: React.FC<Props> = ({ open, onClose }) => {
             <>
               <div>
                 <label className="mb-1 block text-xs font-medium text-slate-700">
-                  项目目录绝对路径
+                  项目目录路径（直接支持 Windows 路径如 D:\projects\demo 或 WSL 路径）
                 </label>
-                <input
-                  type="text"
-                  value={localPath}
-                  onChange={(e) => setLocalPath(e.target.value)}
-                  placeholder="/path/to/your/project"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs focus:border-blue-500 focus:outline-none"
-                />
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    value={localPath}
+                    onChange={(e) => setLocalPath(e.target.value)}
+                    placeholder="D:\projects\demo 或 /mnt/d/projects/demo"
+                    className="flex-1 rounded-lg border border-slate-300 px-3 py-2 font-mono text-xs focus:border-blue-500 focus:outline-none"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void loadDirectory(localPath)}
+                    className="shrink-0 rounded-lg border border-slate-200 bg-slate-50 px-2.5 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                    title="跳转到该目录预览"
+                  >
+                    定位
+                  </button>
+                </div>
+                {mappedPreview && (
+                  <p className="mt-1 font-mono text-[11px] text-emerald-700">
+                    已自动识别 Windows 路径，将映射为：{mappedPreview}
+                  </p>
+                )}
               </div>
 
               <div>
@@ -202,6 +237,25 @@ export const ImportProjectModal: React.FC<Props> = ({ open, onClose }) => {
 
               {/* 目录浏览器 */}
               <div className="overflow-hidden rounded-lg border border-slate-200">
+                {quickRoots.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1 border-b border-slate-200 bg-slate-50/70 px-3 py-1.5">
+                    <span className="mr-1 text-[11px] text-slate-500">快速跳转：</span>
+                    {quickRoots.map((root) => (
+                      <button
+                        key={root.path}
+                        type="button"
+                        onClick={() => void loadDirectory(root.path)}
+                        className={`rounded px-2 py-0.5 text-[11px] font-medium transition ${
+                          browsePath === root.path
+                            ? 'bg-blue-600 text-white'
+                            : 'bg-white text-slate-700 ring-1 ring-slate-200 hover:bg-blue-50'
+                        }`}
+                      >
+                        {root.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
                 <div className="flex items-center justify-between bg-slate-50 px-3 py-1.5 text-[11px] text-slate-600">
                   <span className="truncate font-mono">{browsePath}</span>
                   {parentPath && (

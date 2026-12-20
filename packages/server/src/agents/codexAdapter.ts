@@ -5,7 +5,7 @@
  */
 
 import { spawn } from 'node:child_process';
-import { buildLearnSystemPrompt } from '../prompts/learnPrompt.js';
+import { buildLearnSystemPrompt, buildStyleHintPrefix } from '../prompts/learnPrompt.js';
 import type { AgentAdapter, AgentTurnOptions, RunningAgentTurn } from './types.js';
 
 /** 提取 Codex agent_message 事件中的纯文本内容 */
@@ -56,10 +56,10 @@ export class CodexCliAdapter implements AgentAdapter {
           '-',
         ];
 
-    // 首次会话将学习导师与组件协议注入到标准输入头部，续聊直接发送用户提问
+    // 首次会话将完整学习导师与组件协议注入到标准输入头部，续聊附带轻量讲解风格提醒
     const stdinPayload = options.externalSessionId
-      ? options.prompt
-      : `[System Instructions]\n${buildLearnSystemPrompt()}\n\n[User Request]\n${options.prompt}`;
+      ? `${buildStyleHintPrefix(options.learningStyle)}\n\n${options.prompt}`
+      : `[System Instructions]\n${buildLearnSystemPrompt(options.learningStyle)}\n\n[User Request]\n${options.prompt}`;
 
     const child = spawn('codex', args, {
       cwd: options.cwd,
@@ -103,6 +103,11 @@ export class CodexCliAdapter implements AgentAdapter {
         return;
       }
 
+      if (evtType === 'turn.started') {
+        options.callbacks.onStatus?.('thinking', 'Codex 正在分析项目与思考');
+        return;
+      }
+
       if (
         (evtType === 'item.started' || evtType === 'item.updated' || evtType === 'item.completed') &&
         evt.item &&
@@ -113,10 +118,18 @@ export class CodexCliAdapter implements AgentAdapter {
         const itemType = item.type;
         const isDone = evtType === 'item.completed';
 
+        if (itemType === 'reasoning') {
+          options.callbacks.onStatus?.('thinking', 'Codex 正在推理');
+          return;
+        }
+
         if (itemType === 'agent_message' || itemType === 'message') {
           const fullText = extractCodexMessageText(item);
           const prevLen = emittedLengthByItem.get(itemId) ?? 0;
           if (fullText.length > prevLen) {
+            if (prevLen === 0) {
+              options.callbacks.onStatus?.('writing');
+            }
             options.callbacks.onTextDelta(fullText.slice(prevLen));
             emittedLengthByItem.set(itemId, fullText.length);
           }
@@ -125,10 +138,14 @@ export class CodexCliAdapter implements AgentAdapter {
 
         if (itemType === 'command_execution') {
           const cmd = typeof item.command === 'string' ? item.command : undefined;
+          const shortCmd = cmd && cmd.length > 80 ? `${cmd.slice(0, 77)}...` : cmd;
+          if (!isDone) {
+            options.callbacks.onStatus?.('reading', shortCmd ?? '执行只读检索');
+          }
           options.callbacks.onToolActivity({
             id: itemId,
             tool: 'Shell',
-            target: cmd && cmd.length > 80 ? `${cmd.slice(0, 77)}...` : cmd,
+            target: shortCmd,
             status: isDone ? 'done' : 'running',
           });
           return;

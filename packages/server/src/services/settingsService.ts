@@ -8,8 +8,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import type { AgentEngine, AppSettingsDTO, GithubAuthMode } from '@codelearn/shared';
+import type { AgentEngine, AppSettingsDTO, GithubAuthMode, LearningStyle } from '@codelearn/shared';
 import type { AppDatabase } from '../db/database.js';
+import { normalizeUserPath } from './pathUtils.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -17,6 +18,7 @@ export interface UpdateSettingsInput {
   workspaceRoot?: string;
   defaultEngine?: AgentEngine;
   defaultReadOnly?: boolean;
+  defaultLearningStyle?: LearningStyle;
   githubAuthMode?: GithubAuthMode;
   githubPat?: string | null;
 }
@@ -33,15 +35,9 @@ function maskPat(token: string | null): string | null {
   return `${trimmed.slice(0, 4)}••••${trimmed.slice(-4)}`;
 }
 
-/** 展开路径开头的 ~ 为当前用户家目录 */
+/** 兼容导出：按当前环境标准化用户路径（含 ~ 与 WSL Windows 盘符转换） */
 export function expandHomeDir(inputPath: string): string {
-  if (inputPath === '~') {
-    return os.homedir();
-  }
-  if (inputPath.startsWith('~/')) {
-    return path.join(os.homedir(), inputPath.slice(2));
-  }
-  return inputPath;
+  return normalizeUserPath(inputPath);
 }
 
 /** 配置与凭据服务 */
@@ -101,6 +97,9 @@ export class SettingsService {
     const rawEngine = this.getRaw('defaultEngine');
     const defaultEngine: AgentEngine = rawEngine === 'codex' ? 'codex' : 'claude';
     const defaultReadOnly = this.getRaw('defaultReadOnly') !== 'false';
+    const rawStyle = this.getRaw('defaultLearningStyle');
+    const defaultLearningStyle: LearningStyle =
+      rawStyle === 'architecture' || rawStyle === 'code' ? rawStyle : 'plain';
     const rawAuth = this.getRaw('githubAuthMode');
     const githubAuthMode: GithubAuthMode =
       rawAuth === 'gh' || rawAuth === 'pat' || rawAuth === 'none' ? rawAuth : 'auto';
@@ -110,6 +109,7 @@ export class SettingsService {
       workspaceRoot,
       defaultEngine,
       defaultReadOnly,
+      defaultLearningStyle,
       githubAuthMode,
       hasGithubPat: pat !== null,
       githubPatPreview: maskPat(pat),
@@ -119,14 +119,19 @@ export class SettingsService {
   /** 更新应用设置 */
   updateSettings(input: UpdateSettingsInput): AppSettingsDTO {
     if (input.workspaceRoot !== undefined) {
-      const normalized = path.resolve(expandHomeDir(input.workspaceRoot.trim()));
-      this.setRaw('workspaceRoot', normalized);
+      const normalized = normalizeUserPath(input.workspaceRoot);
+      if (normalized) {
+        this.setRaw('workspaceRoot', normalized);
+      }
     }
     if (input.defaultEngine !== undefined) {
       this.setRaw('defaultEngine', input.defaultEngine);
     }
     if (input.defaultReadOnly !== undefined) {
       this.setRaw('defaultReadOnly', input.defaultReadOnly ? 'true' : 'false');
+    }
+    if (input.defaultLearningStyle !== undefined) {
+      this.setRaw('defaultLearningStyle', input.defaultLearningStyle);
     }
     if (input.githubAuthMode !== undefined) {
       this.setRaw('githubAuthMode', input.githubAuthMode);

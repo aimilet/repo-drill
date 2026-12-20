@@ -38,32 +38,47 @@ export function resolveWidgetFence(fenceLang: string): { mode: WidgetMode; kind:
   return null;
 }
 
-/** 架构/依赖关系图 Schema */
-export const ArchitectureGraphSchema = z.object({
-  title: z.string().min(1).default('架构关系图'),
-  description: z.string().optional(),
-  nodes: z
-    .array(
-      z.object({
-        id: z.string().min(1),
-        label: z.string().min(1),
-        group: z.string().optional(),
-        summary: z.string().optional(),
-        filePath: z.string().optional(),
-        line: z.number().int().positive().optional(),
-      }),
-    )
-    .min(1),
-  edges: z
-    .array(
-      z.object({
-        source: z.string().min(1),
-        target: z.string().min(1),
-        label: z.string().optional(),
-      }),
-    )
-    .default([]),
+/** 架构图宏观大模块分组定义（用于分层展示与点击下钻子模块） */
+export const ArchitectureGroupSchema = z.object({
+  id: z.string().min(1),
+  label: z.string().min(1),
+  summary: z.string().optional(),
+  layer: z.number().int().nonnegative().optional(),
 });
+
+/** 架构/依赖关系图 Schema（同时兼容分层 groups+nodes 与传统平铺 nodes） */
+export const ArchitectureGraphSchema = z
+  .object({
+    title: z.string().min(1).default('架构关系图'),
+    description: z.string().optional(),
+    groups: z.array(ArchitectureGroupSchema).optional(),
+    nodes: z
+      .array(
+        z.object({
+          id: z.string().min(1),
+          label: z.string().min(1),
+          group: z.string().optional(),
+          parentId: z.string().optional(),
+          layer: z.number().int().nonnegative().optional(),
+          summary: z.string().optional(),
+          filePath: z.string().optional(),
+          line: z.number().int().positive().optional(),
+        }),
+      )
+      .default([]),
+    edges: z
+      .array(
+        z.object({
+          source: z.string().min(1),
+          target: z.string().min(1),
+          label: z.string().optional(),
+        }),
+      )
+      .default([]),
+  })
+  .refine((data) => data.nodes.length > 0 || (data.groups !== undefined && data.groups.length > 0), {
+    message: '至少需要包含一个节点或大模块分组',
+  });
 
 /** 执行链路步进器 Schema */
 export const SequenceStepperSchema = z.object({

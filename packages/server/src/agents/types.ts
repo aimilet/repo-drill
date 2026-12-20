@@ -3,10 +3,11 @@
  * 由 claudeAdapter、codexAdapter 实现，并由 agentManager 与 sessionRoutes 调用。
  */
 
-import type { AgentEngine, ToolActivityItem } from '@codelearn/shared';
+import type { AgentEngine, LearningStyle, ToolActivityItem } from '@codelearn/shared';
 
 export interface AgentTurnCallbacks {
   onExternalSessionId: (externalSessionId: string) => void;
+  onStatus?: (phase: 'thinking' | 'reading' | 'writing', detail?: string) => void;
   onToolActivity: (item: ToolActivityItem) => void;
   onTextDelta: (delta: string) => void;
   onComplete: (usage?: { inputTokens?: number; outputTokens?: number }) => void;
@@ -18,6 +19,7 @@ export interface AgentTurnOptions {
   prompt: string;
   externalSessionId: string | null;
   readOnly: boolean;
+  learningStyle: LearningStyle;
   callbacks: AgentTurnCallbacks;
 }
 

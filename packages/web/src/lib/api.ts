@@ -13,6 +13,7 @@ import type {
   FileTreeNode,
   GithubAuthMode,
   GitRefsDTO,
+  LearningStyle,
   MessageDTO,
   PinnedWidgetDTO,
   ProjectDTO,
@@ -109,6 +110,7 @@ export const api = {
     workspaceRoot?: string;
     defaultEngine?: AgentEngine;
     defaultReadOnly?: boolean;
+    defaultLearningStyle?: LearningStyle;
     githubAuthMode?: GithubAuthMode;
     githubPat?: string | null;
   }) =>
@@ -123,6 +125,7 @@ export const api = {
     requestJson<{
       currentPath: string;
       parentPath: string | null;
+      quickRoots: Array<{ label: string; path: string }>;
       directories: Array<{ name: string; path: string }>;
     }>(`/api/projects/browse${dir ? `?dir=${encodeURIComponent(dir)}` : ''}`),
 
@@ -182,9 +185,16 @@ export const api = {
   sendMessageStream: (
     sessionId: string,
     prompt: string,
+    learningStyle: LearningStyle,
     onEvent: (evt: AgentEvent) => void,
     signal?: AbortSignal,
-  ) => consumeSseStream<AgentEvent>(`/api/sessions/${sessionId}/messages`, { prompt }, onEvent, signal),
+  ) =>
+    consumeSseStream<AgentEvent>(
+      `/api/sessions/${sessionId}/messages`,
+      { prompt, learningStyle },
+      onEvent,
+      signal,
+    ),
 
   abortSession: (sessionId: string) =>
     requestJson<{ aborted: boolean }>(`/api/sessions/${sessionId}/abort`, {

@@ -1,15 +1,18 @@
 /**
  * 中间对话与交互可视化画布。
- * 负责渲染流式/历史消息、折叠展示 CLI 读取文件的工具记录、图文混排渲染 WidgetRenderer、
- * 点击行内 `path:line` 跳转源码、快捷学习指令以及 `@文件` 自动补全输入框。
+ * 提供顶部「引擎 + 讲解风格」快捷切换条、空白页四步学习路线引导、实时思考状态计时、
+ * 折叠工具读取条、图文混排 WidgetRenderer、行内 `path:line` 跳转源码及 `@文件` 自动补全。
  */
 
-import type { ToolActivityItem, WidgetBlockDTO } from '@codelearn/shared';
+import type { LearningStyle, ToolActivityItem, WidgetBlockDTO } from '@codelearn/shared';
 import DOMPurify from 'dompurify';
 import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Compass,
+  Cpu,
+  Layers,
   Loader2,
   Send,
   Sparkles,
@@ -22,29 +25,88 @@ import { api } from '../lib/api';
 import { useWorkbenchStore } from '../stores/useWorkbenchStore';
 import { WidgetRenderer } from '../widgets/WidgetRenderer';
 
-/** 面向陌生代码库的快捷导读指令 */
-const QUICK_PROMPTS = [
+/** 讲解风格选项配置 */
+const LEARNING_STYLES: Array<{ value: LearningStyle; label: string; desc: string }> = [
+  { value: 'plain', label: '通俗易懂', desc: '大白话与类比，先讲清楚干什么和为什么' },
+  { value: 'architecture', label: '架构与选型', desc: '聚焦分层设计、技术选型对比与权衡' },
+  { value: 'code', label: '源码深挖', desc: '精确到文件、核心函数与代码行号' },
+];
+
+/** 四步系统学习路线（从产品需求到架构选型、业务流程，再到源码与自测） */
+const ROADMAP_STEPS = [
   {
-    label: '项目全景架构图',
+    step: '01',
+    title: '需求与产品定位',
+    subtitle: '它解决什么痛点？适合谁用？核心功能边界在哪？',
     prompt:
-      '请先阅读项目根目录和核心源码，用 `widget:architecture-graph` 画出这个项目的模块分层与调用关系图，并标注关键文件路径与行号。',
+      '请先阅读项目文档和核心入口，用通俗易懂的话告诉我：1）这个项目要解决什么真实痛点、目标用户是谁；2）它最核心的 3~5 个功能是什么、刻意不做哪些事；3）用一张简明的对比表或示意图概括它的核心价值。',
   },
   {
-    label: '主入口启动链路',
+    step: '02',
+    title: '整体架构与技术选型',
+    subtitle: '大模块怎么分层？为什么选这套技术栈而不是别的？',
     prompt:
-      '请追踪这个项目的主入口启动流程，用 `widget:sequence-stepper` 按单步执行的方式拆解初始化与请求处理链路。',
+      '请帮我从全局视角看懂这个项目的整体架构与技术选型：1）用 `widget:architecture-graph` 画一张层次分明的分层架构图（先划分 3~5 个宏观大模块 `groups`，按 `layer` 从上到下分层，每个大模块只放 2~4 个核心子模块）；2）讲清楚为什么选这套技术栈、数据库和通信方式，跟常见替代方案相比有什么取舍。',
   },
   {
-    label: '核心源码导读顺序',
+    step: '03',
+    title: '核心业务主流程',
+    subtitle: '把一次最典型的用户操作拆成一步步看懂的动画',
     prompt:
-      '如果我是第一次阅读这个仓库，请用 `widget:code-walkthrough` 给出一份循序渐进的核心文件导读清单。',
+      '请挑这个项目最核心、最典型的一条用户操作链路，用 `widget:sequence-stepper` 做成可单步播放的流程图，每一步用大白话说明“这一步干了什么、数据发生了什么变化”，并附上对应源码锚点供我按需查看。',
   },
   {
-    label: '核心机制互动自测',
+    step: '04',
+    title: '互动实验或自测巩固',
+    subtitle: '挑一个最关键的机制做个可操作小工具或出题检验',
     prompt:
-      '基于当前项目最核心的 3 个设计机制，用 `widget:quiz` 出 3 道互动自测题（含代码片段与解析）来检验我的理解。',
+      '挑出这个项目里最值得掌握的 1 个核心设计机制：先用大白话讲透原理，再生成一个可直接点选体验的 `widget:interactive-html` 小演示工具（或者用 `widget:quiz` 出 3 道检验理解的互动题）。',
   },
 ];
+
+/** 底部紧凑快捷胶囊 */
+const QUICK_CHIPS = [
+  { label: '需求与产品定位', prompt: ROADMAP_STEPS[0].prompt },
+  { label: '分层架构与选型', prompt: ROADMAP_STEPS[1].prompt },
+  { label: '核心主流程步进', prompt: ROADMAP_STEPS[2].prompt },
+  { label: '互动模拟 / 自测', prompt: ROADMAP_STEPS[3].prompt },
+  {
+    label: '核心源码导读',
+    prompt:
+      '我现在想开始看具体实现了，请用 `widget:code-walkthrough` 帮我挑出最值得先读的 3~5 个核心文件，按由浅入深的顺序带我读一遍。',
+  },
+];
+
+/** 实时思考/查阅状态条（含耗时秒表，消除长思考期的卡顿感） */
+const StreamingStatusBanner: React.FC<{
+  phase: 'thinking' | 'reading' | 'writing';
+  detail: string | null;
+  startedAt: number | null;
+}> = ({ phase, detail, startedAt }) => {
+  const [elapsedSec, setElapsedSec] = useState(0);
+
+  useEffect(() => {
+    if (!startedAt) return;
+    const update = () => setElapsedSec(Math.max(0, Math.floor((Date.now() - startedAt) / 1000)));
+    update();
+    const timer = window.setInterval(update, 1000);
+    return () => window.clearInterval(timer);
+  }, [startedAt]);
+
+  const phaseLabel =
+    phase === 'reading' ? '正在查阅项目资料' : phase === 'writing' ? '正在组织讲解与图解' : '正在深度思考';
+
+  return (
+    <div className="mb-2.5 flex items-center justify-between gap-2 rounded-lg border border-blue-100 bg-blue-50/70 px-3 py-2 text-xs text-blue-800">
+      <div className="flex min-w-0 items-center gap-2">
+        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-blue-600" />
+        <span className="font-medium">{phaseLabel}</span>
+        {detail && <span className="truncate font-mono text-[11px] text-blue-600/80">· {detail}</span>}
+      </div>
+      <span className="shrink-0 font-mono text-[11px] text-blue-600">{elapsedSec}s</span>
+    </div>
+  );
+};
 
 /** 折叠展示 CLI 工具读取活动条 */
 const ToolActivityBar: React.FC<{ tools: ToolActivityItem[] }> = ({ tools }) => {
@@ -67,8 +129,8 @@ const ToolActivityBar: React.FC<{ tools: ToolActivityItem[] }> = ({ tools }) => 
             <Terminal className="h-3.5 w-3.5 text-slate-400" />
           )}
           {runningCount > 0
-            ? `正在读取项目源码（${tools.length} 项操作）...`
-            : `已执行 ${tools.length} 次源码检索/读取`}
+            ? `正在查阅项目文件（${tools.length} 项操作）...`
+            : `已参考 ${tools.length} 处项目文件与配置`}
         </span>
         {expanded ? <ChevronDown className="h-3.5 w-3.5" /> : <ChevronRight className="h-3.5 w-3.5" />}
       </button>
@@ -91,23 +153,25 @@ const ToolActivityBar: React.FC<{ tools: ToolActivityItem[] }> = ({ tools }) => 
   );
 };
 
-/**
- * 渲染纯 Markdown 文本段，并将行内 `path/to/file.ext:line` 替换为可点击跳转右侧源码的按钮。
- */
+/** 渲染纯 Markdown 文本段，并将行内 `path/to/file.ext:line` 替换为可点击跳转右侧源码的按钮 */
 const MarkdownSegment: React.FC<{ text: string }> = ({ text }) => {
   const openFile = useWorkbenchStore((s) => s.openFile);
 
   const sanitizedHtml = useMemo(() => {
     const rawHtml = marked.parse(text, { async: false, breaks: true }) as string;
     const clean = DOMPurify.sanitize(rawHtml);
-    // 将行内 code 中的路径引用（如 `src/index.ts:42`）转换为带 data-file 属性的可点击按钮
     return clean.replace(
       /<code>([A-Za-z0-9_./-]+\.[A-Za-z0-9]+)(?::(\d+)(?:-(\d+))?)?<\/code>/g,
       (_full, filePath: string, startLine?: string, endLine?: string) => {
-        if (!filePath.includes('/') && !/\.(ts|tsx|js|jsx|py|go|rs|java|json|md|css|html|yml|yaml|toml|sql)$/.test(filePath)) {
+        if (
+          !filePath.includes('/') &&
+          !/\.(ts|tsx|js|jsx|py|go|rs|java|json|md|css|html|yml|yaml|toml|sql)$/.test(filePath)
+        ) {
           return _full;
         }
-        const label = startLine ? `${filePath}:${startLine}${endLine ? `-${endLine}` : ''}` : filePath;
+        const label = startLine
+          ? `${filePath}:${startLine}${endLine ? `-${endLine}` : ''}`
+          : filePath;
         return `<button type="button" class="file-cite-btn" data-file="${filePath}" data-start="${startLine ?? ''}" data-end="${endLine ?? ''}">${label}</button>`;
       },
     );
@@ -160,7 +224,6 @@ const RichAssistantContent: React.FC<{
         if (!part.trim()) return null;
         return <MarkdownSegment key={idx} text={part} />;
       })}
-      {/* 兜底渲染未被占位符覆盖到的组件 */}
       {widgets
         .filter((w) => !renderedIds.has(w.id))
         .map((w) => (
@@ -173,6 +236,11 @@ const RichAssistantContent: React.FC<{
 export const ChatPanel: React.FC<{ onOpenImport: () => void }> = ({ onOpenImport }) => {
   const activeProjectId = useWorkbenchStore((s) => s.activeProjectId);
   const projects = useWorkbenchStore((s) => s.projects);
+  const sessions = useWorkbenchStore((s) => s.sessions);
+  const activeSessionId = useWorkbenchStore((s) => s.activeSessionId);
+  const learningStyle = useWorkbenchStore((s) => s.learningStyle);
+  const setLearningStyle = useWorkbenchStore((s) => s.setLearningStyle);
+  const switchEngine = useWorkbenchStore((s) => s.switchEngine);
   const messages = useWorkbenchStore((s) => s.messages);
   const streaming = useWorkbenchStore((s) => s.streaming);
   const sendPrompt = useWorkbenchStore((s) => s.sendPrompt);
@@ -184,12 +252,12 @@ export const ChatPanel: React.FC<{ onOpenImport: () => void }> = ({ onOpenImport
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
 
   const activeProject = projects.find((p) => p.id === activeProjectId) ?? null;
+  const activeSession = sessions.find((s) => s.id === activeSessionId) ?? null;
 
   useEffect(() => {
     scrollEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length, streaming.markdown.length, streaming.widgets.length]);
 
-  // 检测输入框末尾是否正在输入 `@路径` 触发文件补全
   useEffect(() => {
     if (!activeProjectId) {
       setMentionQuery(null);
@@ -240,7 +308,7 @@ export const ChatPanel: React.FC<{ onOpenImport: () => void }> = ({ onOpenImport
           </div>
           <h1 className="text-xl font-semibold text-slate-900">开始交互式学习一个编程项目</h1>
           <p className="text-sm leading-relaxed text-slate-600">
-            导入本地代码目录或远程 GitHub 仓库，直接驱动本机 Claude Code 或 Codex 阅读真实源码，并在对话中实时生成架构图、执行步进器与可操作实验小工具。
+            导入本地目录（直接支持 Windows 路径）或远程 GitHub 仓库，让 Claude Code / Codex 用通俗易懂的语言与分层交互图解带你吃透它的需求、选型、架构与源码。
           </p>
           <button
             type="button"
@@ -256,27 +324,95 @@ export const ChatPanel: React.FC<{ onOpenImport: () => void }> = ({ onOpenImport
 
   return (
     <main className="flex min-w-0 flex-1 flex-col bg-slate-50">
+      {/* 顶部轻量控制条：一键切换引擎 + 讲解风格深度 */}
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white/90 px-5 py-2 text-xs">
+        <div className="flex items-center gap-1.5">
+          <Cpu className="h-3.5 w-3.5 text-slate-400" />
+          <span className="text-slate-500">引擎：</span>
+          <div className="inline-flex rounded-lg bg-slate-100 p-0.5">
+            {(['claude', 'codex'] as const).map((eng) => {
+              const active = activeSession?.engine === eng;
+              return (
+                <button
+                  key={eng}
+                  type="button"
+                  disabled={streaming.active}
+                  onClick={() => void switchEngine(eng)}
+                  className={`rounded-md px-2.5 py-0.5 text-[11px] font-medium transition ${
+                    active
+                      ? 'bg-white text-slate-900 shadow-xs'
+                      : 'text-slate-500 hover:text-slate-800'
+                  }`}
+                >
+                  {eng === 'claude' ? 'Claude Code' : 'Codex'}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          <Layers className="h-3.5 w-3.5 text-slate-400" />
+          <span className="text-slate-500">讲解风格：</span>
+          <div className="inline-flex rounded-lg bg-slate-100 p-0.5">
+            {LEARNING_STYLES.map((st) => {
+              const active = learningStyle === st.value;
+              return (
+                <button
+                  key={st.value}
+                  type="button"
+                  title={st.desc}
+                  onClick={() => setLearningStyle(st.value)}
+                  className={`rounded-md px-2.5 py-0.5 text-[11px] font-medium transition ${
+                    active
+                      ? 'bg-blue-600 text-white shadow-xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  {st.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </div>
+
       {/* 对话消息滚动画布 */}
       <div className="flex-1 overflow-y-auto px-5 py-5">
         <div className="mx-auto max-w-3xl space-y-5">
           {messages.length === 0 && !streaming.active && (
             <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
-              <h2 className="text-base font-semibold text-slate-900">
-                当前学习项目：{activeProject.name}
+              <div className="flex items-center gap-2 text-blue-600">
+                <Compass className="h-4 w-4" />
+                <span className="text-xs font-semibold uppercase tracking-wide">推荐四步学习路线</span>
+              </div>
+              <h2 className="mt-1 text-base font-semibold text-slate-900">
+                当前项目：{activeProject.name}
               </h2>
-              <p className="mt-1 font-mono text-xs text-slate-500">{activeProject.localPath}</p>
-              <p className="mt-3 text-sm text-slate-600">
-                直接提问任何源码问题，或点击下方快捷导读让 AI 生成可交互图解：
+              <p className="mt-0.5 font-mono text-[11px] text-slate-400">{activeProject.localPath}</p>
+              <p className="mt-2.5 text-xs leading-relaxed text-slate-600">
+                建议按「先懂业务与定位 → 再看大模块架构与选型 → 跑通核心流程 → 最后按需钻源码」的顺序学，点击下方任意一步直接开始：
               </p>
-              <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {QUICK_PROMPTS.map((qp) => (
+
+              <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                {ROADMAP_STEPS.map((item) => (
                   <button
-                    key={qp.label}
+                    key={item.step}
                     type="button"
-                    onClick={() => void sendPrompt(qp.prompt)}
-                    className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-left text-xs font-medium text-slate-700 transition hover:border-blue-300 hover:bg-blue-50/70 hover:text-blue-800"
+                    onClick={() => void sendPrompt(item.prompt)}
+                    className="group rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 text-left transition hover:border-blue-300 hover:bg-blue-50/60"
                   >
-                    {qp.label}
+                    <div className="flex items-center gap-2">
+                      <span className="rounded bg-blue-100 px-1.5 py-0.5 font-mono text-[10px] font-bold text-blue-700 group-hover:bg-blue-600 group-hover:text-white">
+                        STEP {item.step}
+                      </span>
+                      <span className="text-xs font-semibold text-slate-800 group-hover:text-blue-900">
+                        {item.title}
+                      </span>
+                    </div>
+                    <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500">
+                      {item.subtitle}
+                    </p>
                   </button>
                 ))}
               </div>
@@ -307,17 +443,17 @@ export const ChatPanel: React.FC<{ onOpenImport: () => void }> = ({ onOpenImport
             </div>
           ))}
 
-          {/* 流式生成中的助手消息 */}
+          {/* 流式生成中的助手消息（带实时思考阶段 + 秒表） */}
           {streaming.active && (
             <div className="rounded-2xl border border-blue-200 bg-white p-4 shadow-xs">
+              <StreamingStatusBanner
+                phase={streaming.statusPhase}
+                detail={streaming.statusDetail}
+                startedAt={streaming.startedAt}
+              />
               <ToolActivityBar tools={streaming.tools} />
-              {streaming.markdown || streaming.widgets.length > 0 ? (
+              {(streaming.markdown || streaming.widgets.length > 0) && (
                 <RichAssistantContent markdown={streaming.markdown} widgets={streaming.widgets} />
-              ) : (
-                <div className="flex items-center gap-2 text-xs text-slate-500">
-                  <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
-                  正在调用本地 CLI 阅读项目源码并思考...
-                </div>
               )}
             </div>
           )}
@@ -335,7 +471,6 @@ export const ChatPanel: React.FC<{ onOpenImport: () => void }> = ({ onOpenImport
       {/* 底部提问输入区 */}
       <div className="shrink-0 border-t border-slate-200 bg-white px-5 py-3">
         <div className="relative mx-auto max-w-3xl">
-          {/* @文件 补全弹窗 */}
           {mentionQuery !== null && mentionFiles.length > 0 && (
             <div className="absolute bottom-full left-0 z-20 mb-2 max-h-48 w-full overflow-y-auto rounded-xl border border-slate-200 bg-white p-1 shadow-lg">
               {mentionFiles.map((fp) => (
@@ -351,9 +486,8 @@ export const ChatPanel: React.FC<{ onOpenImport: () => void }> = ({ onOpenImport
             </div>
           )}
 
-          {/* 快捷指令胶囊 */}
           <div className="mb-2 flex flex-wrap items-center gap-1.5">
-            {QUICK_PROMPTS.map((qp) => (
+            {QUICK_CHIPS.map((qp) => (
               <button
                 key={qp.label}
                 type="button"
@@ -377,7 +511,7 @@ export const ChatPanel: React.FC<{ onOpenImport: () => void }> = ({ onOpenImport
                   handleSubmit();
                 }
               }}
-              placeholder="输入源码学习问题，支持 @ 引用项目文件，也可要求生成交互模拟器或架构图...（Enter 发送，Shift+Enter 换行）"
+              placeholder="可以问产品需求、技术选型、架构设计或具体代码，支持 @ 引用文件...（Enter 发送，Shift+Enter 换行）"
               className="max-h-40 min-h-[44px] flex-1 resize-none border-none bg-transparent px-1 py-0.5 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none"
             />
             {streaming.active ? (

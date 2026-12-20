@@ -8,6 +8,7 @@ import type {
   AppSettingsDTO,
   EnvCheckResult,
   FileContentDTO,
+  LearningStyle,
   MessageDTO,
   PinnedWidgetDTO,
   ProjectDTO,
@@ -32,6 +33,9 @@ interface CodePanelState {
 interface StreamingState {
   active: boolean;
   sessionId: string | null;
+  startedAt: number | null;
+  statusPhase: 'thinking' | 'reading' | 'writing';
+  statusDetail: string | null;
   markdown: string;
   tools: ToolActivityItem[];
   widgets: WidgetBlockDTO[];
@@ -41,6 +45,7 @@ interface StreamingState {
 interface WorkbenchStore {
   env: EnvCheckResult | null;
   settings: AppSettingsDTO | null;
+  learningStyle: LearningStyle;
   projects: ProjectDTO[];
   activeProjectId: string | null;
   sessions: SessionDTO[];
@@ -54,12 +59,14 @@ interface WorkbenchStore {
 
   bootstrap: () => Promise<void>;
   refreshEnv: () => Promise<void>;
+  setLearningStyle: (style: LearningStyle) => void;
   updateSettings: (patch: Parameters<typeof api.updateSettings>[0]) => Promise<void>;
   selectProject: (projectId: string) => Promise<void>;
   onProjectAdded: (project: ProjectDTO) => Promise<void>;
   removeProject: (projectId: string) => Promise<void>;
   replaceProjectMeta: (project: ProjectDTO) => void;
   createSession: (engine: AgentEngine, readOnly: boolean, title?: string) => Promise<SessionDTO | null>;
+  switchEngine: (engine: AgentEngine) => Promise<void>;
   selectSession: (sessionId: string) => Promise<void>;
   deleteSession: (sessionId: string) => Promise<void>;
   sendPrompt: (prompt: string) => Promise<void>;
@@ -89,6 +96,9 @@ const initialCodePanel: CodePanelState = {
 const initialStreaming: StreamingState = {
   active: false,
   sessionId: null,
+  startedAt: null,
+  statusPhase: 'thinking',
+  statusDetail: null,
   markdown: '',
   tools: [],
   widgets: [],
@@ -98,6 +108,7 @@ const initialStreaming: StreamingState = {
 export const useWorkbenchStore = create<WorkbenchStore>((set, get) => ({
   env: null,
   settings: null,
+  learningStyle: 'plain',
   projects: [],
   activeProjectId: null,
   sessions: [],
@@ -124,7 +135,7 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get) => ({
       api.getSettings(),
       api.listProjects(),
     ]);
-    set({ env, settings, projects });
+    set({ env, settings, learningStyle: settings.defaultLearningStyle, projects });
     if (projects.length > 0) {
       await get().selectProject(projects[0].id);
     }
@@ -135,9 +146,13 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get) => ({
     set({ env });
   },
 
+  setLearningStyle(style) {
+    set({ learningStyle: style });
+  },
+
   async updateSettings(patch) {
     const updated = await api.updateSettings(patch);
-    set({ settings: updated });
+    set({ settings: updated, learningStyle: updated.defaultLearningStyle });
     get().showToast('设置已保存');
   },
 
@@ -218,6 +233,23 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get) => ({
     return session;
   },
 
+  async switchEngine(engine) {
+    const { sessions, activeSessionId, settings, streaming } = get();
+    if (streaming.active) {
+      await get().abortStream();
+    }
+    const current = sessions.find((s) => s.id === activeSessionId);
+    if (current?.engine === engine) return;
+
+    const existing = sessions.find((s) => s.engine === engine);
+    if (existing) {
+      await get().selectSession(existing.id);
+    } else {
+      await get().createSession(engine, settings?.defaultReadOnly ?? true);
+    }
+    get().showToast(`已切换至 ${engine === 'claude' ? 'Claude Code' : 'OpenAI Codex'}`);
+  },
+
   async selectSession(sessionId) {
     if (get().streaming.active && get().streaming.sessionId !== sessionId) {
       await get().abortStream();
@@ -265,12 +297,16 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get) => ({
     };
 
     const controller = new AbortController();
+    const learningStyle = get().learningStyle;
     set((state) => ({
       messages: [...state.messages, optimisticUserMsg],
       streamAbortController: controller,
       streaming: {
         active: true,
         sessionId,
+        startedAt: Date.now(),
+        statusPhase: 'thinking',
+        statusDetail: '正在启动本地 CLI 并读取项目上下文',
         markdown: '',
         tools: [],
         widgets: [],
@@ -282,11 +318,27 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get) => ({
       await api.sendMessageStream(
         sessionId,
         prompt,
+        learningStyle,
         (evt) => {
           set((state) => {
             const st = state.streaming;
+            if (evt.type === 'status') {
+              return {
+                streaming: {
+                  ...st,
+                  statusPhase: evt.phase,
+                  statusDetail: evt.detail ?? null,
+                },
+              };
+            }
             if (evt.type === 'text_delta') {
-              return { streaming: { ...st, markdown: st.markdown + evt.delta } };
+              return {
+                streaming: {
+                  ...st,
+                  statusPhase: 'writing',
+                  markdown: st.markdown + evt.delta,
+                },
+              };
             }
             if (evt.type === 'tool_activity') {
               const exists = st.tools.some((t) => t.id === evt.id);

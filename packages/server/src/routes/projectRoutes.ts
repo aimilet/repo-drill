@@ -18,7 +18,8 @@ import {
   listGitRefs,
   pullGitRepo,
 } from '../services/gitService.js';
-import { expandHomeDir, type SettingsService } from '../services/settingsService.js';
+import { normalizeUserPath } from '../services/pathUtils.js';
+import type { SettingsService } from '../services/settingsService.js';
 import { initSseStream } from './sse.js';
 
 interface ProjectRow extends Record<string, unknown> {
@@ -93,9 +94,9 @@ export function registerProjectRoutes(
       return reply.code(400).send({ error: '导入参数无效', issues: parsed.error.issues });
     }
 
-    const resolvedPath = path.resolve(expandHomeDir(parsed.data.localPath.trim()));
-    if (!fs.existsSync(resolvedPath) || !fs.statSync(resolvedPath).isDirectory()) {
-      return reply.code(400).send({ error: `本地目录不存在：${resolvedPath}` });
+    const resolvedPath = normalizeUserPath(parsed.data.localPath);
+    if (!resolvedPath || !fs.existsSync(resolvedPath) || !fs.statSync(resolvedPath).isDirectory()) {
+      return reply.code(400).send({ error: `本地目录不存在：${resolvedPath || parsed.data.localPath}` });
     }
 
     const canonicalPath = fs.realpathSync(resolvedPath);

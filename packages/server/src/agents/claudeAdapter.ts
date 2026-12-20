@@ -35,7 +35,7 @@ export class ClaudeCliAdapter implements AgentAdapter {
       '--verbose',
       '--include-partial-messages',
       '--append-system-prompt',
-      buildLearnSystemPrompt(),
+      buildLearnSystemPrompt(options.learningStyle),
     ];
 
     if (options.readOnly) {
@@ -100,6 +100,11 @@ export class ClaudeCliAdapter implements AgentAdapter {
 
       const evtType = evt.type;
 
+      if (evtType === 'system' && evt.subtype === 'status' && evt.status === 'requesting') {
+        options.callbacks.onStatus?.('thinking', '正在分析项目并构思讲解');
+        return;
+      }
+
       // 1. 逐 token 流式增量事件（--include-partial-messages）
       if (evtType === 'stream_event' && evt.event && typeof evt.event === 'object') {
         const inner = evt.event as Record<string, unknown>;
@@ -114,20 +119,27 @@ export class ClaudeCliAdapter implements AgentAdapter {
           typeof inner.content_block === 'object'
         ) {
           const block = inner.content_block as Record<string, unknown>;
-          if (block.type === 'tool_use' && typeof block.id === 'string' && typeof block.name === 'string') {
+          if (block.type === 'thinking') {
+            options.callbacks.onStatus?.('thinking', '正在深度梳理思路');
+          } else if (block.type === 'tool_use' && typeof block.id === 'string' && typeof block.name === 'string') {
             const idx = typeof inner.index === 'number' ? inner.index : -1;
             activeToolBlocks.set(idx, { id: block.id, name: block.name });
             seenToolIds.add(block.id);
+            const target = extractClaudeToolTarget(block.name, block.input);
+            options.callbacks.onStatus?.('reading', target ? `${block.name}: ${target}` : block.name);
             options.callbacks.onToolActivity({
               id: block.id,
               tool: block.name,
-              target: extractClaudeToolTarget(block.name, block.input),
+              target,
               status: 'running',
             });
           }
         } else if (innerType === 'content_block_delta' && inner.delta && typeof inner.delta === 'object') {
           const delta = inner.delta as Record<string, unknown>;
           if (delta.type === 'text_delta' && typeof delta.text === 'string' && delta.text.length > 0) {
+            if (!receivedStreamDelta) {
+              options.callbacks.onStatus?.('writing');
+            }
             receivedStreamDelta = true;
             sawAssistantText = true;
             options.callbacks.onTextDelta(delta.text);

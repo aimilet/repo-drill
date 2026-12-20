@@ -22,8 +22,8 @@ describe('resolveWidgetFence', () => {
 });
 
 describe('parseNativeWidgetPayload', () => {
-  it('校验合法的 architecture-graph JSON', () => {
-    const res = parseNativeWidgetPayload(
+  it('校验合法的 architecture-graph JSON（含分层 groups 与传统平铺结构）', () => {
+    const flatRes = parseNativeWidgetPayload(
       'architecture-graph',
       JSON.stringify({
         title: '模块分层',
@@ -31,7 +31,24 @@ describe('parseNativeWidgetPayload', () => {
         edges: [{ source: 'a', target: 'b', label: 'calls' }],
       }),
     );
-    expect(res.ok).toBe(true);
+    expect(flatRes.ok).toBe(true);
+
+    const groupedRes = parseNativeWidgetPayload(
+      'architecture-graph',
+      JSON.stringify({
+        title: '分层架构',
+        groups: [
+          { id: 'ui', label: '前端交互层', summary: '展示与交互', layer: 0 },
+          { id: 'core', label: '核心服务层', summary: '编排与持久化', layer: 1 },
+        ],
+        nodes: [
+          { id: 'chat', label: '对话画布', group: 'ui', filePath: 'src/ChatPanel.tsx' },
+          { id: 'sse', label: 'SSE 推流', group: 'core', filePath: 'src/sse.ts' },
+        ],
+        edges: [{ source: 'chat', target: 'sse', label: 'SSE' }],
+      }),
+    );
+    expect(groupedRes.ok).toBe(true);
   });
 
   it('校验合法的 sequence-stepper JSON', () => {

@@ -16,6 +16,7 @@ import { z } from 'zod';
 import type { AgentManager } from '../agents/agentManager.js';
 import { WidgetStreamParser } from '../agents/widgetStreamParser.js';
 import type { AppDatabase } from '../db/database.js';
+import type { SettingsService } from '../services/settingsService.js';
 import { initSseStream } from './sse.js';
 
 interface SessionRow extends Record<string, unknown> {
@@ -84,12 +85,14 @@ const CreateSessionSchema = z.object({
 
 const SendMessageSchema = z.object({
   prompt: z.string().min(1).max(50000),
+  learningStyle: z.enum(['plain', 'architecture', 'code']).optional(),
 });
 
 export function registerSessionRoutes(
   app: FastifyInstance,
   db: AppDatabase,
   agentManager: AgentManager,
+  settingsService: SettingsService,
 ): void {
   /** 获取项目下所有学习会话 */
   app.get('/api/projects/:id/sessions', async (request, reply) => {
@@ -289,8 +292,17 @@ export function registerSessionRoutes(
     });
 
     try {
+      const learningStyle =
+        parsed.data.learningStyle ?? settingsService.getSettings().defaultLearningStyle;
+
       app.log.info(
-        { sessionId, engine: session.engine, cwd: project.local_path, readOnly: Boolean(session.read_only) },
+        {
+          sessionId,
+          engine: session.engine,
+          cwd: project.local_path,
+          readOnly: Boolean(session.read_only),
+          learningStyle,
+        },
         '开始执行本地 CLI 推理轮次',
       );
 
@@ -299,6 +311,7 @@ export function registerSessionRoutes(
         prompt,
         externalSessionId: session.external_session_id,
         readOnly: Boolean(session.read_only),
+        learningStyle,
         callbacks: {
           onExternalSessionId(extId) {
             if (extId && extId !== latestExternalSessionId) {
@@ -311,6 +324,9 @@ export function registerSessionRoutes(
                 engine: session.engine,
               });
             }
+          },
+          onStatus(phase, detail) {
+            emit({ type: 'status', phase, detail });
           },
           onToolActivity(item) {
             const prev = toolMap.get(item.id);

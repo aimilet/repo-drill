@@ -9,6 +9,7 @@ import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { listProjectTree, readProjectFile, resolveSafeProjectPath } from './fileService.js';
 import { assertSafeGitRef, parseGithubRepoInput } from './gitService.js';
+import { normalizeUserPath } from './pathUtils.js';
 
 const tempDirs: string[] = [];
 
@@ -79,5 +80,20 @@ describe('fileService 路径与文件安全边界', () => {
     const content = readProjectFile(root, 'index.ts');
     expect(content.language).toBe('typescript');
     expect(content.lineCount).toBe(2);
+  });
+});
+
+describe('pathUtils Windows/WSL 路径自动转换', () => {
+  it('在 Linux/WSL 环境下自动将 Windows 盘符、带引号路径与 WSL UNC 路径转为标准路径', () => {
+    expect(normalizeUserPath('D:\\projects\\demo', 'linux', '/mnt')).toBe('/mnt/d/projects/demo');
+    expect(normalizeUserPath('"C:\\Users\\Alice\\My App\\"', 'linux', '/mnt')).toBe(
+      '/mnt/c/Users/Alice/My App',
+    );
+    expect(normalizeUserPath('e:/code/demo', 'linux', '/mnt')).toBe('/mnt/e/code/demo');
+    expect(normalizeUserPath('D:', 'linux', '/mnt')).toBe('/mnt/d');
+    expect(normalizeUserPath('\\\\wsl.localhost\\Ubuntu\\home\\dev\\repo', 'linux', '/mnt')).toBe(
+      '/home/dev/repo',
+    );
+    expect(normalizeUserPath('\\\\wsl$\\Debian\\srv\\app', 'linux', '/mnt')).toBe('/srv/app');
   });
 });

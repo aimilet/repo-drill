@@ -64,7 +64,7 @@ export async function createServerApp(options: CreateAppOptions): Promise<Server
   registerSettingsRoutes(app, settingsService);
   registerProjectRoutes(app, db, settingsService);
   registerFileRoutes(app, db);
-  registerSessionRoutes(app, db, agentManager);
+  registerSessionRoutes(app, db, agentManager, settingsService);
   registerPinRoutes(app, db);
 
   // 若前端已构建静态产物，由服务端直接托管 SPA（支持单端口启动）

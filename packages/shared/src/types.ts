@@ -6,6 +6,9 @@
 /** 支持的底层本地 CLI 引擎类型 */
 export type AgentEngine = 'claude' | 'codex';
 
+/** 讲解风格深度：通俗入门 / 架构与选型 / 源码深挖 */
+export type LearningStyle = 'plain' | 'architecture' | 'code';
+
 /** 项目来源类型 */
 export type ProjectSourceType = 'local' | 'github';
 
@@ -113,6 +116,7 @@ export interface AppSettingsDTO {
   workspaceRoot: string;
   defaultEngine: AgentEngine;
   defaultReadOnly: boolean;
+  defaultLearningStyle: LearningStyle;
   githubAuthMode: GithubAuthMode;
   hasGithubPat: boolean;
   githubPatPreview: string | null;
@@ -146,6 +150,7 @@ export interface GitRefsDTO {
 /** 后端推送给前端的统一 Agent SSE 事件协议 */
 export type AgentEvent =
   | { type: 'session_ready'; sessionId: string; externalSessionId?: string; engine: AgentEngine }
+  | { type: 'status'; phase: 'thinking' | 'reading' | 'writing'; detail?: string }
   | { type: 'tool_activity'; id: string; tool: string; target?: string; status: 'running' | 'done' }
   | { type: 'text_delta'; delta: string }
   | { type: 'widget_start'; id: string; mode: WidgetMode; kind: WidgetKind }
