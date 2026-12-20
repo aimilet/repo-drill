@@ -1,0 +1,21 @@
+{
+  "name": "codelearn-studio",
+  "version": "0.1.0",
+  "private": true,
+  "workspaces": [
+    "packages/*"
+  ],
+  "scripts": {
+    "build:shared": "npm run build -w @codelearn/shared",
+    "build": "npm run build -w @codelearn/shared && npm run build -w @codelearn/server && npm run build -w @codelearn/web",
+    "dev:server": "npm run build -w @codelearn/shared && npm run dev -w @codelearn/server",
+    "dev:web": "npm run build -w @codelearn/shared && npm run dev -w @codelearn/web",
+    "start": "npm run start -w @codelearn/server",
+    "test": "npm run test -w @codelearn/shared && npm run test -w @codelearn/server",
+    "typecheck": "npm run typecheck -w @codelearn/shared && npm run typecheck -w @codelearn/server && npm run typecheck -w @codelearn/web"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.3",
+    "vitest": "^2.1.8"
+  }
+}
