@@ -1,6 +1,7 @@
 /**
  * 原生交互组件：Mermaid 图表渲染器。
- * 支持安全渲染 SVG、比例缩放及一键导出 SVG 文件。
+ * 强制优先输出原生 SVG 文本并在 DOMPurify 中保留安全的 foreignObject 文本标签，
+ * 支持比例缩放与一键导出 SVG 文件。
  */
 
 import DOMPurify from 'dompurify';
@@ -25,7 +26,24 @@ export const MermaidWidget: React.FC<Props> = ({ code, onError }) => {
       mermaid.initialize({
         startOnLoad: false,
         securityLevel: 'strict',
-        theme: 'neutral',
+        // 使用原生 SVG <text> 渲染标签，避免 <foreignObject> 在部分环境与导出 SVG 中文字丢失
+        htmlLabels: false,
+        flowchart: {
+          htmlLabels: false,
+          curve: 'basis',
+        },
+        theme: 'base',
+        themeVariables: {
+          primaryColor: '#eff6ff',
+          primaryTextColor: '#0f172a',
+          primaryBorderColor: '#93c5fd',
+          lineColor: '#64748b',
+          secondaryColor: '#f8fafc',
+          tertiaryColor: '#f1f5f9',
+          edgeLabelBackground: '#ffffff',
+          fontFamily:
+            '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif',
+        },
       });
       mermaidInitialized = true;
     }
@@ -35,7 +53,12 @@ export const MermaidWidget: React.FC<Props> = ({ code, onError }) => {
       try {
         const { svg } = await mermaid.render(`mmd_${uid}_${Date.now()}`, code);
         if (!cancelled) {
-          setSvgHtml(DOMPurify.sanitize(svg, { USE_PROFILES: { svg: true, svgFilters: true } }));
+          // 同时放行 svg 与 html profile 及 foreignObject，防止特定图种的文字标签被误删，同时继续拦截 script/事件属性
+          const sanitized = DOMPurify.sanitize(svg, {
+            USE_PROFILES: { svg: true, svgFilters: true, html: true },
+            ADD_TAGS: ['foreignObject'],
+          });
+          setSvgHtml(sanitized);
           onError?.(null);
         }
       } catch (err) {
@@ -99,7 +122,7 @@ export const MermaidWidget: React.FC<Props> = ({ code, onError }) => {
       <div className="max-h-[460px] overflow-auto rounded-lg border border-slate-200 bg-white p-4">
         {svgHtml ? (
           <div
-            className="origin-top-left transition-transform"
+            className="origin-top-left transition-transform [&_svg]:max-w-none"
             style={{ transform: `scale(${scale})` }}
             dangerouslySetInnerHTML={{ __html: svgHtml }}
           />
