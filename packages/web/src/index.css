@@ -134,6 +134,25 @@ body,
   background: #dbeafe;
 }
 
+/* Mermaid 节点与连线文字防遮挡样式 */
+.mermaid-canvas .edgeLabel {
+  background-color: #ffffff !important;
+  padding: 2px 6px !important;
+  border-radius: 4px;
+  font-size: 12px !important;
+  line-height: 1.35 !important;
+  color: #334155 !important;
+}
+
+.mermaid-canvas .labelBkg {
+  background-color: rgba(255, 255, 255, 0.94) !important;
+}
+
+.mermaid-canvas .nodeLabel {
+  line-height: 1.45 !important;
+  padding: 2px 4px;
+}
+
 /* 细滚动条 */
 ::-webkit-scrollbar {
   width: 7px;

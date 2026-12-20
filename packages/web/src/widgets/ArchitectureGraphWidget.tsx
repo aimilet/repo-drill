@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
 import { useWorkbenchStore } from '../stores/useWorkbenchStore';
+import { useWidgetFullscreen } from './WidgetCard';
 
 /** 按层级赋予柔和且区分度高的色板 */
 const LAYER_PALETTE = [
@@ -315,6 +316,7 @@ interface InnerProps {
 const ArchitectureGraphInner: React.FC<InnerProps> = ({ data }) => {
   const openFile = useWorkbenchStore((s) => s.openFile);
   const sendPrompt = useWorkbenchStore((s) => s.sendPrompt);
+  const isFullscreen = useWidgetFullscreen();
   const { fitView } = useReactFlow();
 
   const macroGroups = useMemo(() => normalizeMacroGroups(data), [data]);
@@ -358,8 +360,8 @@ const ArchitectureGraphInner: React.FC<InnerProps> = ({ data }) => {
   const allExpanded = macroGroups.length > 0 && expandedIds.size === macroGroups.length;
 
   return (
-    <div className="space-y-2.5">
-      <div className="flex flex-wrap items-center justify-between gap-2">
+    <div className={isFullscreen ? 'flex min-h-0 flex-1 flex-col gap-2.5' : 'space-y-2.5'}>
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2">
         <p className="text-xs text-slate-600">
           {data.description || '点击任意大模块可原地展开内部子模块，点击子模块可定位对应源码。'}
         </p>
@@ -398,7 +400,11 @@ const ArchitectureGraphInner: React.FC<InnerProps> = ({ data }) => {
         </div>
       </div>
 
-      <div className="h-[400px] w-full overflow-hidden rounded-lg border border-slate-200 bg-slate-50">
+      <div
+        className={`w-full overflow-hidden rounded-lg border border-slate-200 bg-slate-50 ${
+          isFullscreen ? 'min-h-0 flex-1' : 'h-[400px]'
+        }`}
+      >
         <ReactFlow
           nodes={nodes}
           edges={edges}
