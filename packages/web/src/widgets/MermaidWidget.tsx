@@ -1,10 +1,9 @@
 /**
  * 原生交互组件：Mermaid 图表渲染器。
- * 采用浏览器精准测宽的 htmlLabels + 宽松节点/层间距避免中文遮挡，
- * 支持全屏铺满、40%~350% 无裁切缩放、鼠标按住拖拽平移及一键导出 SVG。
+ * 启用 mermaid 内置 securityLevel: 'strict' 安全净化与原生 SVG 文本（htmlLabels: false），
+ * 避免 foreignObject 兼容性与二次净化丢字问题；支持全屏铺满、40%~350% 缩放、鼠标拖拽平移及导出 SVG。
  */
 
-import DOMPurify from 'dompurify';
 import { Download, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react';
 import mermaid from 'mermaid';
 import React, { useEffect, useId, useRef, useState } from 'react';
@@ -50,16 +49,16 @@ export const MermaidWidget: React.FC<Props> = ({ code, onError }) => {
     if (!mermaidInitialized) {
       mermaid.initialize({
         startOnLoad: false,
+        // strict 模式下 mermaid 内部已调用 DOMPurify 净化输出，无需外层二次破坏性过滤
         securityLevel: 'strict',
-        // 使用浏览器真实排版测算中文宽高，避免 SVG <text> 估算偏窄导致文字溢出被方框或线条遮挡
-        htmlLabels: true,
+        // 统一使用原生 SVG <text> 渲染节点与连线文字，确保对话、知识板弹窗与导出 SVG 均稳定显字
+        htmlLabels: false,
         flowchart: {
-          htmlLabels: true,
+          htmlLabels: false,
           useMaxWidth: false,
           nodeSpacing: 64,
           rankSpacing: 86,
           padding: 18,
-          wrappingWidth: 210,
           curve: 'basis',
         },
         sequence: {
@@ -78,6 +77,7 @@ export const MermaidWidget: React.FC<Props> = ({ code, onError }) => {
           secondaryColor: '#f8fafc',
           tertiaryColor: '#f1f5f9',
           edgeLabelBackground: '#ffffff',
+          textColor: '#0f172a',
           fontFamily:
             '-apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "PingFang SC", "Microsoft YaHei", sans-serif',
         },
@@ -90,15 +90,8 @@ export const MermaidWidget: React.FC<Props> = ({ code, onError }) => {
       try {
         const { svg } = await mermaid.render(`mmd_${uid}_${Date.now()}`, code);
         if (!cancelled) {
-          // 对齐 mermaid.core.mjs 官方净化配置：必须显式声明 HTML_INTEGRATION_POINTS.foreignobject，否则 DOMPurify 3.x 会剥离 foreignObject 内所有中文标签
-          const sanitized = DOMPurify.sanitize(svg, {
-            USE_PROFILES: { svg: true, svgFilters: true, html: true },
-            ADD_TAGS: ['foreignObject', 'foreignobject'],
-            ADD_ATTR: ['xmlns', 'dominant-baseline'],
-            HTML_INTEGRATION_POINTS: { foreignobject: true },
-          });
-          setSvgDims(extractSvgDimensions(sanitized));
-          setSvgHtml(sanitized);
+          setSvgDims(extractSvgDimensions(svg));
+          setSvgHtml(svg);
           onError?.(null);
         }
       } catch (err) {
@@ -116,7 +109,6 @@ export const MermaidWidget: React.FC<Props> = ({ code, onError }) => {
     };
   }, [code, uid, onError]);
 
-  // 进入全屏时若当前仍是默认比例，适度放大方便阅读
   useEffect(() => {
     setScale(isFullscreen ? 1.25 : 1);
   }, [isFullscreen]);
