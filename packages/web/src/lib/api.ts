@@ -13,11 +13,13 @@ import type {
   FileTreeNode,
   GithubAuthMode,
   GitRefsDTO,
+  InterviewConfig,
   LearningStyle,
   MessageDTO,
   PinnedWidgetDTO,
   ProjectDTO,
   SessionDTO,
+  SessionMode,
   WidgetKind,
   WidgetMode,
 } from '@codelearn/shared';
@@ -171,10 +173,22 @@ export const api = {
 
   listSessions: (projectId: string) => requestJson<SessionDTO[]>(`/api/projects/${projectId}/sessions`),
 
-  createSession: (projectId: string, engine: AgentEngine, readOnly: boolean, title?: string) =>
+  createSession: (
+    projectId: string,
+    engine: AgentEngine,
+    readOnly: boolean,
+    title?: string,
+    options?: { mode?: SessionMode; interviewConfig?: InterviewConfig },
+  ) =>
     requestJson<SessionDTO>(`/api/projects/${projectId}/sessions`, {
       method: 'POST',
-      body: JSON.stringify({ engine, readOnly, title }),
+      body: JSON.stringify({
+        engine,
+        readOnly,
+        title,
+        mode: options?.mode ?? 'learn',
+        interviewConfig: options?.interviewConfig,
+      }),
     }),
 
   deleteSession: (sessionId: string) =>

@@ -5,6 +5,7 @@
  */
 
 import { spawn } from 'node:child_process';
+import { buildInterviewSystemPrompt } from '../prompts/interviewPrompt.js';
 import { buildLearnSystemPrompt } from '../prompts/learnPrompt.js';
 import type { AgentAdapter, AgentTurnOptions, RunningAgentTurn } from './types.js';
 
@@ -28,6 +29,11 @@ export class ClaudeCliAdapter implements AgentAdapter {
   readonly engine = 'claude' as const;
 
   runTurn(options: AgentTurnOptions): RunningAgentTurn {
+    const isInterview = options.sessionMode === 'interview' && options.interviewConfig !== null;
+    const systemPrompt = isInterview
+      ? buildInterviewSystemPrompt(options.interviewConfig!)
+      : buildLearnSystemPrompt(options.learningStyle);
+
     const args: string[] = [
       '-p',
       '--output-format',
@@ -35,7 +41,7 @@ export class ClaudeCliAdapter implements AgentAdapter {
       '--verbose',
       '--include-partial-messages',
       '--append-system-prompt',
-      buildLearnSystemPrompt(options.learningStyle),
+      systemPrompt,
     ];
 
     if (options.readOnly) {
@@ -101,7 +107,10 @@ export class ClaudeCliAdapter implements AgentAdapter {
       const evtType = evt.type;
 
       if (evtType === 'system' && evt.subtype === 'status' && evt.status === 'requesting') {
-        options.callbacks.onStatus?.('thinking', '正在分析项目并构思讲解');
+        options.callbacks.onStatus?.(
+          'thinking',
+          isInterview ? '面试官正在审题并结合项目构思问题' : '正在分析项目并构思讲解',
+        );
         return;
       }
 

@@ -4,14 +4,24 @@
  * 折叠工具读取条、图文混排 WidgetRenderer、行内 `path:line` 跳转源码及 `@文件` 自动补全。
  */
 
-import type { LearningStyle, ToolActivityItem, WidgetBlockDTO } from '@codelearn/shared';
+import type {
+  InterviewDifficulty,
+  InterviewFocus,
+  LearningStyle,
+  ToolActivityItem,
+  WidgetBlockDTO,
+} from '@codelearn/shared';
 import DOMPurify from 'dompurify';
 import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  ClipboardCheck,
   Compass,
   Cpu,
+  Eye,
+  EyeOff,
+  GraduationCap,
   Layers,
   Loader2,
   Send,
@@ -61,6 +71,40 @@ const ROADMAP_STEPS = [
     subtitle: '挑一个最关键的机制做个可操作小工具或出题检验',
     prompt:
       '挑出这个项目里最值得掌握的 1 个核心设计机制：先用大白话讲透原理，再生成一个可直接点选体验的 `widget:interactive-html` 小演示工具（或者用 `widget:quiz` 出 3 道检验理解的互动题）。',
+  },
+];
+
+/** 面试视角与难度展示文案映射 */
+const INTERVIEW_FOCUS_LABEL: Record<InterviewFocus, string> = {
+  architecture: '架构与选型',
+  code: '核心源码',
+  comprehensive: '综合深挖',
+};
+
+const INTERVIEW_DIFFICULTY_LABEL: Record<InterviewDifficulty, string> = {
+  gentle: '温和引导',
+  standard: '标准面试',
+  hard: '高压深挖',
+};
+
+/** 面试模式下的高频快捷指令 */
+const INTERVIEW_QUICK_ACTIONS = [
+  {
+    label: '给我一点提示',
+    prompt: '这道题我有点卡壳，请给我一点思考方向提示（不要直接泄露完整答案）。',
+  },
+  {
+    label: '跳过本题看参考思路',
+    prompt: '本题我先跳过，请给出这道题的精炼参考思路与关联源码锚点，然后直接进入下一题。',
+  },
+  {
+    label: '换个更深的角度追问',
+    prompt: '请基于我刚才的回答，再往底层或线上高并发/异常场景深挖追问一轮。',
+  },
+  {
+    label: '结束面试并出复盘报告',
+    prompt:
+      '本场模拟面试到此结束。请停止继续出题，结合我本场实际回答过的题目，按协议输出一份完整的 `widget:interview-report` 复盘报告（含五维雷达评分、高频薄弱点与逐题参考思路）。',
   },
 ];
 
@@ -233,13 +277,18 @@ const RichAssistantContent: React.FC<{
   );
 };
 
-export const ChatPanel: React.FC<{ onOpenImport: () => void }> = ({ onOpenImport }) => {
+export const ChatPanel: React.FC<{
+  onOpenImport: () => void;
+  onOpenInterview: () => void;
+}> = ({ onOpenImport, onOpenInterview }) => {
   const activeProjectId = useWorkbenchStore((s) => s.activeProjectId);
   const projects = useWorkbenchStore((s) => s.projects);
   const sessions = useWorkbenchStore((s) => s.sessions);
   const activeSessionId = useWorkbenchStore((s) => s.activeSessionId);
   const learningStyle = useWorkbenchStore((s) => s.learningStyle);
   const setLearningStyle = useWorkbenchStore((s) => s.setLearningStyle);
+  const closedBookMode = useWorkbenchStore((s) => s.closedBookMode);
+  const setClosedBookMode = useWorkbenchStore((s) => s.setClosedBookMode);
   const switchEngine = useWorkbenchStore((s) => s.switchEngine);
   const messages = useWorkbenchStore((s) => s.messages);
   const streaming = useWorkbenchStore((s) => s.streaming);
@@ -253,6 +302,8 @@ export const ChatPanel: React.FC<{ onOpenImport: () => void }> = ({ onOpenImport
 
   const activeProject = projects.find((p) => p.id === activeProjectId) ?? null;
   const activeSession = sessions.find((s) => s.id === activeSessionId) ?? null;
+  const isInterview = activeSession?.mode === 'interview';
+  const interviewCfg = activeSession?.interviewConfig ?? null;
 
   useEffect(() => {
     scrollEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -324,63 +375,142 @@ export const ChatPanel: React.FC<{ onOpenImport: () => void }> = ({ onOpenImport
 
   return (
     <main className="flex min-w-0 flex-1 flex-col bg-slate-50">
-      {/* 顶部轻量控制条：一键切换引擎 + 讲解风格深度 */}
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white/90 px-5 py-2 text-xs">
-        <div className="flex items-center gap-1.5">
-          <Cpu className="h-3.5 w-3.5 text-slate-400" />
-          <span className="text-slate-500">引擎：</span>
-          <div className="inline-flex rounded-lg bg-slate-100 p-0.5">
-            {(['claude', 'codex'] as const).map((eng) => {
-              const active = activeSession?.engine === eng;
-              return (
-                <button
-                  key={eng}
-                  type="button"
-                  disabled={streaming.active}
-                  onClick={() => void switchEngine(eng)}
-                  className={`rounded-md px-2.5 py-0.5 text-[11px] font-medium transition ${
-                    active
-                      ? 'bg-white text-slate-900 shadow-xs'
-                      : 'text-slate-500 hover:text-slate-800'
-                  }`}
-                >
-                  {eng === 'claude' ? 'Claude Code' : 'Codex'}
-                </button>
-              );
-            })}
+      {/* 顶部控制条：面试模式展示面试 HUD，学习模式展示引擎 + 讲解风格切换 */}
+      {isInterview ? (
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-indigo-200 bg-indigo-50/70 px-5 py-2 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1 rounded-full bg-indigo-600 px-2.5 py-0.5 text-[11px] font-semibold text-white">
+              <GraduationCap className="h-3.5 w-3.5" />
+              模拟面试中
+            </span>
+            {interviewCfg && (
+              <>
+                <span className="rounded-md bg-white/90 px-2 py-0.5 text-[11px] font-medium text-indigo-900 ring-1 ring-indigo-200">
+                  {INTERVIEW_FOCUS_LABEL[interviewCfg.focus]} · {INTERVIEW_DIFFICULTY_LABEL[interviewCfg.difficulty]} · 共 {interviewCfg.questionCount} 题
+                </span>
+                {interviewCfg.targetScope && (
+                  <span className="rounded-md bg-white/80 px-2 py-0.5 font-mono text-[11px] text-slate-600 ring-1 ring-slate-200">
+                    范围: {interviewCfg.targetScope}
+                  </span>
+                )}
+              </>
+            )}
           </div>
-        </div>
 
-        <div className="flex items-center gap-1.5">
-          <Layers className="h-3.5 w-3.5 text-slate-400" />
-          <span className="text-slate-500">讲解风格：</span>
-          <div className="inline-flex rounded-lg bg-slate-100 p-0.5">
-            {LEARNING_STYLES.map((st) => {
-              const active = learningStyle === st.value;
-              return (
-                <button
-                  key={st.value}
-                  type="button"
-                  title={st.desc}
-                  onClick={() => setLearningStyle(st.value)}
-                  className={`rounded-md px-2.5 py-0.5 text-[11px] font-medium transition ${
-                    active
-                      ? 'bg-blue-600 text-white shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  {st.label}
-                </button>
-              );
-            })}
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setClosedBookMode(!closedBookMode)}
+              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-medium transition ${
+                closedBookMode
+                  ? 'bg-white text-indigo-800 ring-1 ring-indigo-200 hover:bg-indigo-100/60'
+                  : 'bg-amber-100 text-amber-800 ring-1 ring-amber-300 hover:bg-amber-200/70'
+              }`}
+              title="闭卷模式下会自动隐藏右侧源码面板，随时可切换查阅"
+            >
+              {closedBookMode ? (
+                <>
+                  <EyeOff className="h-3.5 w-3.5" />
+                  闭卷中
+                </>
+              ) : (
+                <>
+                  <Eye className="h-3.5 w-3.5" />
+                  允许查源码
+                </>
+              )}
+            </button>
+
+            <button
+              type="button"
+              disabled={streaming.active}
+              onClick={() => void sendPrompt(INTERVIEW_QUICK_ACTIONS[3].prompt)}
+              className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-[11px] font-medium text-white shadow-xs hover:bg-indigo-700 disabled:opacity-40"
+            >
+              <ClipboardCheck className="h-3.5 w-3.5" />
+              结束并出报告
+            </button>
           </div>
         </div>
-      </div>
+      ) : (
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-200 bg-white/90 px-5 py-2 text-xs">
+          <div className="flex items-center gap-1.5">
+            <Cpu className="h-3.5 w-3.5 text-slate-400" />
+            <span className="text-slate-500">引擎：</span>
+            <div className="inline-flex rounded-lg bg-slate-100 p-0.5">
+              {(['claude', 'codex'] as const).map((eng) => {
+                const active = activeSession?.engine === eng;
+                return (
+                  <button
+                    key={eng}
+                    type="button"
+                    disabled={streaming.active}
+                    onClick={() => void switchEngine(eng)}
+                    className={`rounded-md px-2.5 py-0.5 text-[11px] font-medium transition ${
+                      active
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-500 hover:text-slate-800'
+                    }`}
+                  >
+                    {eng === 'claude' ? 'Claude Code' : 'Codex'}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5">
+            <Layers className="h-3.5 w-3.5 text-slate-400" />
+            <span className="text-slate-500">讲解风格：</span>
+            <div className="inline-flex rounded-lg bg-slate-100 p-0.5">
+              {LEARNING_STYLES.map((st) => {
+                const active = learningStyle === st.value;
+                return (
+                  <button
+                    key={st.value}
+                    type="button"
+                    title={st.desc}
+                    onClick={() => setLearningStyle(st.value)}
+                    className={`rounded-md px-2.5 py-0.5 text-[11px] font-medium transition ${
+                      active
+                        ? 'bg-blue-600 text-white shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    {st.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* 对话消息滚动画布 */}
       <div className="flex-1 overflow-y-auto px-5 py-5">
         <div className="mx-auto max-w-3xl space-y-5">
-          {messages.length === 0 && !streaming.active && (
+          {messages.length === 0 && !streaming.active && isInterview && (
+            <div className="rounded-2xl border border-indigo-200 bg-white p-6 text-center shadow-xs">
+              <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-100 text-indigo-600">
+                <GraduationCap className="h-5 w-5" />
+              </div>
+              <h2 className="mt-3 text-base font-semibold text-slate-900">模拟面试已就绪</h2>
+              <p className="mt-1 text-xs text-slate-600">
+                点击下方按钮通知面试官开始提问，每次只抛 1 题并结合你的回答逐层深挖。
+              </p>
+              <button
+                type="button"
+                onClick={() =>
+                  void sendPrompt('你好面试官，我已准备好，请简要介绍规则并提出第 1 题。')
+                }
+                className="mt-4 rounded-lg bg-indigo-600 px-4 py-2 text-xs font-medium text-white hover:bg-indigo-700"
+              >
+                开始第 1 题
+              </button>
+            </div>
+          )}
+
+          {messages.length === 0 && !streaming.active && !isInterview && (
             <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-xs">
               <div className="flex items-center gap-2 text-blue-600">
                 <Compass className="h-4 w-4" />
@@ -415,6 +545,20 @@ export const ChatPanel: React.FC<{ onOpenImport: () => void }> = ({ onOpenImport
                     </p>
                   </button>
                 ))}
+              </div>
+
+              <div className="mt-4 flex items-center justify-between rounded-xl border border-indigo-100 bg-indigo-50/50 px-3.5 py-2.5">
+                <div className="flex items-center gap-2 text-xs text-indigo-900">
+                  <GraduationCap className="h-4 w-4 text-indigo-600" />
+                  <span>学完想检验真实掌握度？让 AI 围绕本项目真实代码对你发起连环追问。</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={onOpenInterview}
+                  className="shrink-0 rounded-lg bg-indigo-600 px-3 py-1 text-xs font-medium text-white hover:bg-indigo-700"
+                >
+                  开启模拟面试
+                </button>
               </div>
             </div>
           )}
@@ -487,20 +631,30 @@ export const ChatPanel: React.FC<{ onOpenImport: () => void }> = ({ onOpenImport
           )}
 
           <div className="mb-2 flex flex-wrap items-center gap-1.5">
-            {QUICK_CHIPS.map((qp) => (
+            {(isInterview ? INTERVIEW_QUICK_ACTIONS : QUICK_CHIPS).map((qp) => (
               <button
                 key={qp.label}
                 type="button"
                 disabled={streaming.active}
                 onClick={() => void sendPrompt(qp.prompt)}
-                className="rounded-full border border-slate-200 bg-slate-50 px-2.5 py-0.5 text-[11px] text-slate-600 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700 disabled:opacity-40"
+                className={`rounded-full border px-2.5 py-0.5 text-[11px] disabled:opacity-40 ${
+                  isInterview
+                    ? 'border-indigo-200 bg-indigo-50/60 text-indigo-700 hover:border-indigo-400 hover:bg-indigo-100/70'
+                    : 'border-slate-200 bg-slate-50 text-slate-600 hover:border-blue-300 hover:bg-blue-50 hover:text-blue-700'
+                }`}
               >
                 {qp.label}
               </button>
             ))}
           </div>
 
-          <div className="flex items-end gap-2 rounded-xl border border-slate-300 bg-white p-2 focus-within:border-blue-500 focus-within:ring-2 focus-within:ring-blue-100">
+          <div
+            className={`flex items-end gap-2 rounded-xl border bg-white p-2 focus-within:ring-2 ${
+              isInterview
+                ? 'border-indigo-300 focus-within:border-indigo-500 focus-within:ring-indigo-100'
+                : 'border-slate-300 focus-within:border-blue-500 focus-within:ring-blue-100'
+            }`}
+          >
             <textarea
               rows={2}
               value={input}
@@ -511,7 +665,11 @@ export const ChatPanel: React.FC<{ onOpenImport: () => void }> = ({ onOpenImport
                   handleSubmit();
                 }
               }}
-              placeholder="可以问产品需求、技术选型、架构设计或具体代码，支持 @ 引用文件...（Enter 发送，Shift+Enter 换行）"
+              placeholder={
+                isInterview
+                  ? '像真实面试一样用自己的话作答（支持 @ 引用源码；Enter 提交回答，Shift+Enter 换行）...'
+                  : '可以问产品需求、技术选型、架构设计或具体代码，支持 @ 引用文件...（Enter 发送，Shift+Enter 换行）'
+              }
               className="max-h-40 min-h-[44px] flex-1 resize-none border-none bg-transparent px-1 py-0.5 text-sm text-slate-800 placeholder:text-slate-400 focus:outline-none"
             />
             {streaming.active ? (
@@ -528,10 +686,14 @@ export const ChatPanel: React.FC<{ onOpenImport: () => void }> = ({ onOpenImport
                 type="button"
                 disabled={!input.trim()}
                 onClick={handleSubmit}
-                className="inline-flex h-9 items-center gap-1 rounded-lg bg-blue-600 px-3.5 text-xs font-medium text-white hover:bg-blue-700 disabled:opacity-40"
+                className={`inline-flex h-9 items-center gap-1 rounded-lg px-3.5 text-xs font-medium text-white disabled:opacity-40 ${
+                  isInterview
+                    ? 'bg-indigo-600 hover:bg-indigo-700'
+                    : 'bg-blue-600 hover:bg-blue-700'
+                }`}
               >
                 <Send className="h-3.5 w-3.5" />
-                发送
+                {isInterview ? '提交回答' : '发送'}
               </button>
             )}
           </div>

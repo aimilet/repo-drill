@@ -6,8 +6,10 @@
 import crypto from 'node:crypto';
 import type {
   AgentEvent,
+  InterviewConfig,
   MessageDTO,
   SessionDTO,
+  SessionMode,
   ToolActivityItem,
   WidgetBlockDTO,
 } from '@codelearn/shared';
@@ -16,6 +18,7 @@ import { z } from 'zod';
 import type { AgentManager } from '../agents/agentManager.js';
 import { WidgetStreamParser } from '../agents/widgetStreamParser.js';
 import type { AppDatabase } from '../db/database.js';
+import { formatInterviewSessionTitle } from '../prompts/interviewPrompt.js';
 import type { SettingsService } from '../services/settingsService.js';
 import { initSseStream } from './sse.js';
 
@@ -24,6 +27,8 @@ interface SessionRow extends Record<string, unknown> {
   project_id: string;
   title: string;
   engine: 'claude' | 'codex';
+  mode: string | null;
+  interview_config_json: string | null;
   external_session_id: string | null;
   read_only: number;
   created_at: string;
@@ -40,12 +45,40 @@ interface MessageRow extends Record<string, unknown> {
   created_at: string;
 }
 
+const DEFAULT_INTERVIEW_CONFIG: InterviewConfig = {
+  focus: 'architecture',
+  difficulty: 'standard',
+  questionCount: 5,
+};
+
+/** 校验面试聚焦范围必须是安全相对路径，拦截绝对路径、盘符与目录穿越 */
+function isSafeTargetScope(raw: string): boolean {
+  const normalized = raw.replace(/\\/g, '/').trim();
+  if (!normalized || normalized.length > 160) return false;
+  if (normalized.startsWith('/') || /^[A-Za-z]:/.test(normalized)) return false;
+  if (normalized.includes('\0')) return false;
+  return !normalized.split('/').some((seg) => seg === '..');
+}
+
+function parseInterviewConfig(rawJson: string | null): InterviewConfig | null {
+  if (!rawJson) return null;
+  try {
+    const parsed = InterviewConfigSchema.safeParse(JSON.parse(rawJson));
+    return parsed.success ? parsed.data : DEFAULT_INTERVIEW_CONFIG;
+  } catch {
+    return DEFAULT_INTERVIEW_CONFIG;
+  }
+}
+
 function mapSessionRow(row: SessionRow): SessionDTO {
+  const mode: SessionMode = row.mode === 'interview' ? 'interview' : 'learn';
   return {
     id: row.id,
     projectId: row.project_id,
     title: row.title,
     engine: row.engine,
+    mode,
+    interviewConfig: mode === 'interview' ? parseInterviewConfig(row.interview_config_json) : null,
     externalSessionId: row.external_session_id,
     readOnly: Boolean(row.read_only),
     createdAt: row.created_at,
@@ -77,10 +110,27 @@ function mapMessageRow(row: MessageRow): MessageDTO {
   };
 }
 
+const InterviewConfigSchema = z.object({
+  focus: z.enum(['architecture', 'code', 'comprehensive']).default('architecture'),
+  difficulty: z.enum(['gentle', 'standard', 'hard']).default('standard'),
+  questionCount: z.union([z.literal(3), z.literal(5), z.literal(8)]).default(5),
+  targetScope: z
+    .string()
+    .trim()
+    .max(160)
+    .optional()
+    .transform((v) => (v && v.length > 0 ? v.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') : undefined))
+    .refine((v) => v === undefined || isSafeTargetScope(v), {
+      message: '考察范围必须为合法的项目内相对路径',
+    }),
+});
+
 const CreateSessionSchema = z.object({
   title: z.string().min(1).max(120).optional(),
   engine: z.enum(['claude', 'codex']),
   readOnly: z.boolean().default(true),
+  mode: z.enum(['learn', 'interview']).default('learn'),
+  interviewConfig: InterviewConfigSchema.optional(),
 });
 
 const SendMessageSchema = z.object({
@@ -123,14 +173,31 @@ export function registerSessionRoutes(
 
     const sessionId = `sess_${crypto.randomBytes(6).toString('hex')}`;
     const now = new Date().toISOString();
+    const mode: SessionMode = parsed.data.mode;
+    const interviewConfig: InterviewConfig | null =
+      mode === 'interview' ? (parsed.data.interviewConfig ?? DEFAULT_INTERVIEW_CONFIG) : null;
+    // 模拟面试会话默认强制只读保护，防止面试官改写项目代码
+    const effectiveReadOnly = mode === 'interview' ? true : parsed.data.readOnly;
     const title =
       parsed.data.title?.trim() ||
-      `新对话 (${parsed.data.engine === 'claude' ? 'Claude Code' : 'Codex'})`;
+      (interviewConfig
+        ? formatInterviewSessionTitle(interviewConfig)
+        : `新对话 (${parsed.data.engine === 'claude' ? 'Claude Code' : 'Codex'})`);
 
     db.execute(
-      `INSERT INTO sessions(id, project_id, title, engine, external_session_id, read_only, created_at, updated_at)
-       VALUES(?, ?, ?, ?, NULL, ?, ?, ?)`,
-      [sessionId, projectId, title, parsed.data.engine, parsed.data.readOnly ? 1 : 0, now, now],
+      `INSERT INTO sessions(id, project_id, title, engine, mode, interview_config_json, external_session_id, read_only, created_at, updated_at)
+       VALUES(?, ?, ?, ?, ?, ?, NULL, ?, ?, ?)`,
+      [
+        sessionId,
+        projectId,
+        title,
+        parsed.data.engine,
+        mode,
+        interviewConfig ? JSON.stringify(interviewConfig) : null,
+        effectiveReadOnly ? 1 : 0,
+        now,
+        now,
+      ],
     );
 
     const created = db.queryOne<SessionRow>('SELECT * FROM sessions WHERE id = ?', [sessionId]);
@@ -202,11 +269,13 @@ export function registerSessionRoutes(
       [userMsgId, sessionId, prompt, now],
     );
 
+    const sessionDto = mapSessionRow(session);
     const msgCount = db.queryOne<{ cnt: number }>(
       'SELECT COUNT(*) AS cnt FROM messages WHERE session_id = ?',
       [sessionId],
     );
-    if (msgCount && Number(msgCount.cnt) === 1) {
+    // 仅普通学习会话用首条提问覆盖默认标题；模拟面试会话保留「视角 + 题量」语义化标题
+    if (sessionDto.mode === 'learn' && msgCount && Number(msgCount.cnt) === 1) {
       const compactTitle = prompt.replace(/\s+/g, ' ').slice(0, 28);
       db.execute('UPDATE sessions SET title = ?, updated_at = ? WHERE id = ?', [
         compactTitle,
@@ -299,6 +368,7 @@ export function registerSessionRoutes(
         {
           sessionId,
           engine: session.engine,
+          mode: sessionDto.mode,
           cwd: project.local_path,
           readOnly: Boolean(session.read_only),
           learningStyle,
@@ -312,6 +382,8 @@ export function registerSessionRoutes(
         externalSessionId: session.external_session_id,
         readOnly: Boolean(session.read_only),
         learningStyle,
+        sessionMode: sessionDto.mode,
+        interviewConfig: sessionDto.interviewConfig,
         callbacks: {
           onExternalSessionId(extId) {
             if (extId && extId !== latestExternalSessionId) {

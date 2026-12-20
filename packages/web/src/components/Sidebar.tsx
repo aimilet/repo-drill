@@ -8,9 +8,11 @@ import {
   ChevronDown,
   ChevronRight,
   Download,
+  EyeOff,
   FileCode2,
   Folder,
   FolderOpen,
+  GraduationCap,
   MessageSquare,
   Pin,
   Plus,
@@ -115,11 +117,12 @@ const TreeItem: React.FC<{
   );
 };
 
-export const Sidebar: React.FC = () => {
+export const Sidebar: React.FC<{ onOpenInterview: () => void }> = ({ onOpenInterview }) => {
   const activeProjectId = useWorkbenchStore((s) => s.activeProjectId);
   const projects = useWorkbenchStore((s) => s.projects);
   const sessions = useWorkbenchStore((s) => s.sessions);
   const activeSessionId = useWorkbenchStore((s) => s.activeSessionId);
+  const closedBookMode = useWorkbenchStore((s) => s.closedBookMode);
   const pins = useWorkbenchStore((s) => s.pins);
   const activeFilePath = useWorkbenchStore((s) => s.codePanel.file?.path ?? null);
   const openFile = useWorkbenchStore((s) => s.openFile);
@@ -134,6 +137,8 @@ export const Sidebar: React.FC = () => {
   const [previewPin, setPreviewPin] = useState<PinnedWidgetDTO | null>(null);
 
   const activeProject = projects.find((p) => p.id === activeProjectId) ?? null;
+  const activeSession = sessions.find((s) => s.id === activeSessionId) ?? null;
+  const isClosedBookInterview = activeSession?.mode === 'interview' && closedBookMode;
 
   useEffect(() => {
     if (!activeProjectId) {
@@ -212,8 +217,19 @@ export const Sidebar: React.FC = () => {
         <div className="flex min-h-0 flex-1 flex-col">
           {/* 项目文件树 */}
           <div className="min-h-0 flex-1 overflow-y-auto py-1.5">
-            <div className="px-3 pb-1 text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-              项目文件
+            <div className="flex items-center justify-between px-3 pb-1">
+              <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
+                项目文件
+              </span>
+              {isClosedBookInterview && (
+                <span
+                  className="inline-flex items-center gap-0.5 rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium text-indigo-700"
+                  title="模拟面试闭卷中，点击文件将临时解除闭卷"
+                >
+                  <EyeOff className="h-2.5 w-2.5" />
+                  闭卷中
+                </span>
+              )}
             </div>
             {rootNodes.length === 0 ? (
               <div className="px-3 py-2 text-xs text-slate-400">空目录</div>
@@ -231,42 +247,54 @@ export const Sidebar: React.FC = () => {
             )}
           </div>
 
-          {/* 底部学习会话切换区（支持按主题建多会话与跨引擎对比） */}
-          <div className="max-h-56 shrink-0 border-t border-slate-200 bg-slate-50/70">
+          {/* 底部学习与模拟面试会话切换区 */}
+          <div className="max-h-60 shrink-0 border-t border-slate-200 bg-slate-50/70">
             <div className="flex items-center justify-between px-3 py-2">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-slate-500">
-                学习会话
+                会话列表
               </span>
               <div className="flex items-center gap-1">
                 <button
                   type="button"
+                  onClick={onOpenInterview}
+                  className="inline-flex items-center gap-0.5 rounded bg-indigo-50 px-1.5 py-0.5 text-[11px] font-medium text-indigo-700 ring-1 ring-indigo-200 hover:bg-indigo-100"
+                  title="发起一场项目模拟面试"
+                >
+                  <GraduationCap className="h-3 w-3" />
+                  面试
+                </button>
+                <button
+                  type="button"
                   onClick={() => void createSession('claude', settings?.defaultReadOnly ?? true)}
                   className="inline-flex items-center gap-0.5 rounded bg-white px-1.5 py-0.5 text-[11px] font-medium text-slate-700 ring-1 ring-slate-200 hover:bg-blue-50 hover:text-blue-700"
-                  title="新建 Claude Code 会话"
+                  title="新建 Claude Code 学习会话"
                 >
                   <Plus className="h-3 w-3" />
-                  Claude
+                  CC
                 </button>
                 <button
                   type="button"
                   onClick={() => void createSession('codex', settings?.defaultReadOnly ?? true)}
                   className="inline-flex items-center gap-0.5 rounded bg-white px-1.5 py-0.5 text-[11px] font-medium text-slate-700 ring-1 ring-slate-200 hover:bg-emerald-50 hover:text-emerald-700"
-                  title="新建 Codex 会话"
+                  title="新建 Codex 学习会话"
                 >
                   <Plus className="h-3 w-3" />
-                  Codex
+                  CX
                 </button>
               </div>
             </div>
-            <div className="max-h-40 overflow-y-auto px-1.5 pb-2">
+            <div className="max-h-44 overflow-y-auto px-1.5 pb-2">
               {sessions.map((sess) => {
                 const active = sess.id === activeSessionId;
+                const isInterview = sess.mode === 'interview';
                 return (
                   <div
                     key={sess.id}
                     className={`group flex items-center justify-between rounded-md px-2 py-1.5 text-xs ${
                       active
-                        ? 'bg-blue-50 font-medium text-blue-800'
+                        ? isInterview
+                          ? 'bg-indigo-50 font-medium text-indigo-800'
+                          : 'bg-blue-50 font-medium text-blue-800'
                         : 'text-slate-600 hover:bg-slate-200/60'
                     }`}
                   >
@@ -275,9 +303,18 @@ export const Sidebar: React.FC = () => {
                       onClick={() => void selectSession(sess.id)}
                       className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
                     >
-                      <MessageSquare className="h-3.5 w-3.5 shrink-0 opacity-60" />
+                      {isInterview ? (
+                        <GraduationCap className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
+                      ) : (
+                        <MessageSquare className="h-3.5 w-3.5 shrink-0 opacity-60" />
+                      )}
                       <span className="truncate">{sess.title}</span>
                     </button>
+                    {isInterview && (
+                      <span className="ml-1 shrink-0 rounded bg-indigo-100 px-1 py-0.2 text-[10px] font-medium text-indigo-700">
+                        面试
+                      </span>
+                    )}
                     <span className="ml-1 shrink-0 rounded bg-slate-200/80 px-1 py-0.2 text-[10px] uppercase text-slate-600">
                       {sess.engine === 'claude' ? 'CC' : 'CX'}
                     </span>

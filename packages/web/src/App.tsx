@@ -7,6 +7,7 @@ import React, { useEffect, useState } from 'react';
 import { ChatPanel } from './components/ChatPanel';
 import { CodeViewer } from './components/CodeViewer';
 import { ImportProjectModal } from './components/ImportProjectModal';
+import { InterviewSetupModal } from './components/InterviewSetupModal';
 import { SettingsModal } from './components/SettingsModal';
 import { Sidebar } from './components/Sidebar';
 import { TopBar } from './components/TopBar';
@@ -18,6 +19,7 @@ export const App: React.FC = () => {
 
   const [importOpen, setImportOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [interviewOpen, setInterviewOpen] = useState(false);
   const [bootError, setBootError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -31,6 +33,7 @@ export const App: React.FC = () => {
       <TopBar
         onOpenImport={() => setImportOpen(true)}
         onOpenSettings={() => setSettingsOpen(true)}
+        onOpenInterview={() => setInterviewOpen(true)}
       />
 
       {bootError && (
@@ -40,13 +43,17 @@ export const App: React.FC = () => {
       )}
 
       <div className="flex min-h-0 flex-1 overflow-hidden">
-        <Sidebar />
-        <ChatPanel onOpenImport={() => setImportOpen(true)} />
+        <Sidebar onOpenInterview={() => setInterviewOpen(true)} />
+        <ChatPanel
+          onOpenImport={() => setImportOpen(true)}
+          onOpenInterview={() => setInterviewOpen(true)}
+        />
         <CodeViewer />
       </div>
 
       <ImportProjectModal open={importOpen} onClose={() => setImportOpen(false)} />
       <SettingsModal open={settingsOpen} onClose={() => setSettingsOpen(false)} />
+      <InterviewSetupModal open={interviewOpen} onClose={() => setInterviewOpen(false)} />
 
       {toast && (
         <div className="fixed bottom-5 right-5 z-50 rounded-xl bg-slate-900 px-4 py-2.5 text-xs font-medium text-white shadow-lg">

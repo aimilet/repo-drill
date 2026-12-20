@@ -22,6 +22,7 @@ const KIND_LABELS: Record<WidgetKind, string> = {
   quiz: '互动自测',
   chart: '统计图表',
   mermaid: 'Mermaid 图表',
+  'interview-report': '面试复盘报告',
   'interactive-html': '交互沙箱工具',
 };
 

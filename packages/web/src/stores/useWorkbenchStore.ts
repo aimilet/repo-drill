@@ -8,11 +8,13 @@ import type {
   AppSettingsDTO,
   EnvCheckResult,
   FileContentDTO,
+  InterviewConfig,
   LearningStyle,
   MessageDTO,
   PinnedWidgetDTO,
   ProjectDTO,
   SessionDTO,
+  SessionMode,
   ToolActivityItem,
   WidgetBlockDTO,
   WidgetKind,
@@ -46,6 +48,7 @@ interface WorkbenchStore {
   env: EnvCheckResult | null;
   settings: AppSettingsDTO | null;
   learningStyle: LearningStyle;
+  closedBookMode: boolean;
   projects: ProjectDTO[];
   activeProjectId: string | null;
   sessions: SessionDTO[];
@@ -60,12 +63,20 @@ interface WorkbenchStore {
   bootstrap: () => Promise<void>;
   refreshEnv: () => Promise<void>;
   setLearningStyle: (style: LearningStyle) => void;
+  setClosedBookMode: (enabled: boolean) => void;
   updateSettings: (patch: Parameters<typeof api.updateSettings>[0]) => Promise<void>;
   selectProject: (projectId: string) => Promise<void>;
   onProjectAdded: (project: ProjectDTO) => Promise<void>;
   removeProject: (projectId: string) => Promise<void>;
   replaceProjectMeta: (project: ProjectDTO) => void;
-  createSession: (engine: AgentEngine, readOnly: boolean, title?: string) => Promise<SessionDTO | null>;
+  createSession: (
+    engine: AgentEngine,
+    readOnly: boolean,
+    title?: string,
+    options?: { mode?: SessionMode; interviewConfig?: InterviewConfig },
+  ) => Promise<SessionDTO | null>;
+  startInterview: (input: { engine: AgentEngine; config: InterviewConfig }) => Promise<void>;
+  remediateWeakPoint: (topic: string, studyPrompt: string) => Promise<void>;
   switchEngine: (engine: AgentEngine) => Promise<void>;
   selectSession: (sessionId: string) => Promise<void>;
   deleteSession: (sessionId: string) => Promise<void>;
@@ -109,6 +120,7 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get) => ({
   env: null,
   settings: null,
   learningStyle: 'plain',
+  closedBookMode: true,
   projects: [],
   activeProjectId: null,
   sessions: [],
@@ -148,6 +160,13 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get) => ({
 
   setLearningStyle(style) {
     set({ learningStyle: style });
+  },
+
+  setClosedBookMode(enabled) {
+    set((state) => ({
+      closedBookMode: enabled,
+      codePanel: enabled ? { ...state.codePanel, open: false } : state.codePanel,
+    }));
   },
 
   async updateSettings(patch) {
@@ -220,10 +239,10 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get) => ({
     }));
   },
 
-  async createSession(engine, readOnly, title) {
+  async createSession(engine, readOnly, title, options) {
     const projectId = get().activeProjectId;
     if (!projectId) return null;
-    const session = await api.createSession(projectId, engine, readOnly, title);
+    const session = await api.createSession(projectId, engine, readOnly, title, options);
     set((state) => ({
       sessions: [session, ...state.sessions],
       activeSessionId: session.id,
@@ -233,15 +252,58 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get) => ({
     return session;
   },
 
+  async startInterview({ engine, config }) {
+    if (get().streaming.active) {
+      await get().abortStream();
+    }
+    // 开启闭卷并收起右侧源码面板，还原真实面试状态
+    set((state) => ({
+      closedBookMode: true,
+      codePanel: { ...state.codePanel, open: false },
+    }));
+    const session = await get().createSession(engine, true, undefined, {
+      mode: 'interview',
+      interviewConfig: config,
+    });
+    if (!session) return;
+
+    const scopeNote = config.targetScope ? `（请重点围绕 \`${config.targetScope}\` 模块出题）` : '';
+    const openingPrompt = `你好面试官，我已准备好开始本次模拟面试${scopeNote}。请简要说明本场面试节奏，并直接提出第 1 题。`;
+    await get().sendPrompt(openingPrompt);
+  },
+
+  async remediateWeakPoint(topic, studyPrompt) {
+    if (get().streaming.active) {
+      await get().abortStream();
+    }
+    const { sessions, activeSessionId, settings } = get();
+    const current = sessions.find((s) => s.id === activeSessionId);
+    const preferredEngine = current?.engine ?? settings?.defaultEngine ?? 'claude';
+    // 优先复用当前项目最近一条学习会话，避免产生过多碎片会话
+    const existingLearn =
+      sessions.find((s) => s.mode === 'learn' && s.engine === preferredEngine) ??
+      sessions.find((s) => s.mode === 'learn');
+
+    if (existingLearn) {
+      await get().selectSession(existingLearn.id);
+    } else {
+      await get().createSession(preferredEngine, settings?.defaultReadOnly ?? true);
+    }
+    get().showToast(`已切回学习模式，为你补课：${topic}`);
+    await get().sendPrompt(
+      `我在刚才的项目模拟面试里暴露了薄弱点「${topic}」。${studyPrompt}\n请结合项目真实代码，用通俗易懂的方式配合可视化图解帮我彻底吃透这个点。`,
+    );
+  },
+
   async switchEngine(engine) {
     const { sessions, activeSessionId, settings, streaming } = get();
     if (streaming.active) {
       await get().abortStream();
     }
     const current = sessions.find((s) => s.id === activeSessionId);
-    if (current?.engine === engine) return;
+    if (current?.engine === engine && current.mode === 'learn') return;
 
-    const existing = sessions.find((s) => s.engine === engine);
+    const existing = sessions.find((s) => s.engine === engine && s.mode === 'learn');
     if (existing) {
       await get().selectSession(existing.id);
     } else {
@@ -254,8 +316,17 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get) => ({
     if (get().streaming.active && get().streaming.sessionId !== sessionId) {
       await get().abortStream();
     }
+    const targetSession = get().sessions.find((s) => s.id === sessionId);
     const messages = await api.listMessages(sessionId);
-    set({ activeSessionId: sessionId, messages, streaming: initialStreaming });
+    set((state) => ({
+      activeSessionId: sessionId,
+      messages,
+      streaming: initialStreaming,
+      codePanel:
+        targetSession?.mode === 'interview' && state.closedBookMode
+          ? { ...state.codePanel, open: false }
+          : state.codePanel,
+    }));
   },
 
   async deleteSession(sessionId) {
@@ -431,6 +502,11 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get) => ({
   async openFile(filePath, startLine, endLine) {
     const projectId = get().activeProjectId;
     if (!projectId) return;
+    const currentSession = get().sessions.find((s) => s.id === get().activeSessionId);
+    if (currentSession?.mode === 'interview' && get().closedBookMode) {
+      set({ closedBookMode: false });
+      get().showToast('已临时关闭闭卷模式，展示源码对照');
+    }
     set((state) => ({
       codePanel: {
         ...state.codePanel,

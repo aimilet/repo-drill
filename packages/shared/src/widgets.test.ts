@@ -12,6 +12,10 @@ describe('resolveWidgetFence', () => {
       mode: 'native',
       kind: 'architecture-graph',
     });
+    expect(resolveWidgetFence('widget:interview-report')).toEqual({
+      mode: 'native',
+      kind: 'interview-report',
+    });
     expect(resolveWidgetFence('widget:interactive-html')).toEqual({
       mode: 'sandbox',
       kind: 'interactive-html',
@@ -69,6 +73,61 @@ describe('parseNativeWidgetPayload', () => {
       }),
     );
     expect(res.ok).toBe(true);
+  });
+
+  it('校验合法的 interview-report JSON 并拒绝越界分数', () => {
+    const valid = parseNativeWidgetPayload(
+      'interview-report',
+      JSON.stringify({
+        title: '架构与技术选型复盘报告',
+        overallScore: 84,
+        summary: '整体架构思路清晰，但流式异常回收细节略弱。',
+        dimensions: [
+          { name: '需求理解', score: 88 },
+          { name: '架构设计', score: 85 },
+          { name: '技术选型', score: 86 },
+          { name: '源码细节', score: 74 },
+          { name: '表达清晰度', score: 84 },
+        ],
+        weakPoints: [
+          {
+            topic: 'SSE 断连回收',
+            reason: '未说明 reply.raw close 与 writableEnded 的关系',
+            studyPrompt: '请结合 routes/sse.ts 通俗讲解 SSE 断连回收机制',
+            filePath: 'packages/server/src/routes/sse.ts',
+            line: 20,
+          },
+        ],
+        questions: [
+          {
+            index: 1,
+            question: '为什么选用 sql.js 而不是原生 SQLite？',
+            score: 88,
+            highlights: ['准确指出了 WSL 环境免原生编译的优势'],
+            gaps: ['未讨论并发写限制'],
+            referenceAnswer: 'sql.js 零 C++ 编译依赖，适合单机工具，多人并发需迁移。',
+            filePath: 'packages/server/src/db/database.ts',
+            line: 12,
+          },
+        ],
+      }),
+    );
+    expect(valid.ok).toBe(true);
+
+    const outOfRange = parseNativeWidgetPayload(
+      'interview-report',
+      JSON.stringify({
+        overallScore: 150,
+        summary: '非法分数',
+        dimensions: [
+          { name: 'A', score: 80 },
+          { name: 'B', score: 80 },
+          { name: 'C', score: 80 },
+        ],
+        questions: [{ question: 'Q1', score: 80, referenceAnswer: 'A1' }],
+      }),
+    );
+    expect(outOfRange.ok).toBe(false);
   });
 
   it('对非法 JSON 或缺失必填字段返回错误而非抛异常', () => {

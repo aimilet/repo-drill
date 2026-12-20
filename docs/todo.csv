@@ -23,6 +23,7 @@ T2-02,Phase 2,widget,实现沙箱组件异常一键让 AI 修复与组件全屏/
 T2-03,Phase 2,web,实现源码划选悬浮操作(解释代码/画流程图)与输入框 @文件 自动补全引用,P1,done,T1-12,"划选代码与 @引用 能准确附带文件路径和行号发送给 AI"
 T2-04,Phase 2,web,实现新项目快捷学习指令集(项目全景图/启动链路/阅读顺序/核心测验),P1,done,T1-13,"点击快捷按钮即发起结构化提问并触发对应可视化输出"
 T2-05,Phase 2,knowledge,实现学习卡片钉选(Knowledge Board)接口与左侧已钉选面板及 Markdown 导出,P1,done,"T1-14,T1-15","任意原生或沙箱组件可钉选持久化，刷新页面后秒开展示"
+T2-07,Phase 2,interview,实现项目实战模拟面试模式(mode=interview、面试官 Prompt、闭卷开关、widget:interview-report 五维雷达复盘报告及薄弱点一键回学),P1,done,"T1-10,T2-01","支持视角/难度/题量/范围配置，旧库自动无损迁移，复盘报告可钉选并一键切回学习模式补课"
 T2-06,Phase 2,agent,升级 Codex 适配器支持 codex app-server 常驻 JSON-RPC 协议,P2,todo,T1-09,"支持原生线程复用、优雅中途打断与事件流监听"
 T3-01,Phase 3,mcp,实现内置本地 MCP Server 并对齐 MCP Apps 标准提供强校验组件工具,P2,todo,T2-01,"Claude Code 与 Codex 均可通过 MCP 工具稳定产出结构化交互组件"
 T3-02,Phase 3,git,实现基于 git worktree 的实验性改代码模式(隔离学习分支与二次确认),P2,todo,T1-04,"开启实验模式自动派生 worktree，关闭后不污染原工作目录"

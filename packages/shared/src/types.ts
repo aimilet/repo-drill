@@ -9,6 +9,23 @@ export type AgentEngine = 'claude' | 'codex';
 /** 讲解风格深度：通俗入门 / 架构与选型 / 源码深挖 */
 export type LearningStyle = 'plain' | 'architecture' | 'code';
 
+/** 会话运行模式：自由学习模式或项目模拟面试模式 */
+export type SessionMode = 'learn' | 'interview';
+
+/** 模拟面试考察视角 */
+export type InterviewFocus = 'architecture' | 'code' | 'comprehensive';
+
+/** 模拟面试难度档位 */
+export type InterviewDifficulty = 'gentle' | 'standard' | 'hard';
+
+/** 模拟面试开场配置 */
+export interface InterviewConfig {
+  focus: InterviewFocus;
+  difficulty: InterviewDifficulty;
+  questionCount: 3 | 5 | 8;
+  targetScope?: string;
+}
+
 /** 项目来源类型 */
 export type ProjectSourceType = 'local' | 'github';
 
@@ -25,7 +42,8 @@ export type NativeWidgetKind =
   | 'code-walkthrough'
   | 'quiz'
   | 'chart'
-  | 'mermaid';
+  | 'mermaid'
+  | 'interview-report';
 
 /** 所有可识别的组件类型标识 */
 export type WidgetKind = NativeWidgetKind | 'interactive-html';
@@ -44,12 +62,14 @@ export interface ProjectDTO {
   updatedAt: string;
 }
 
-/** 项目下的单条学习会话 */
+/** 项目下的单条学习或模拟面试会话 */
 export interface SessionDTO {
   id: string;
   projectId: string;
   title: string;
   engine: AgentEngine;
+  mode: SessionMode;
+  interviewConfig: InterviewConfig | null;
   externalSessionId: string | null;
   readOnly: boolean;
   createdAt: string;

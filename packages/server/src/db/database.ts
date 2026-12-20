@@ -34,6 +34,8 @@ CREATE TABLE IF NOT EXISTS sessions (
   project_id TEXT NOT NULL,
   title TEXT NOT NULL,
   engine TEXT NOT NULL,
+  mode TEXT NOT NULL DEFAULT 'learn',
+  interview_config_json TEXT,
   external_session_id TEXT,
   read_only INTEGER NOT NULL DEFAULT 1,
   created_at TEXT NOT NULL,
@@ -99,10 +101,34 @@ export class AppDatabase {
 
     db.run('PRAGMA foreign_keys = ON;');
     db.run(SCHEMA_SQL);
+    AppDatabase.migrateLegacyTables(db);
 
     const instance = new AppDatabase(db, filePath === ':memory:' ? null : filePath);
     instance.persist();
     return instance;
+  }
+
+  /** 对已存在的旧版本库表执行无损增量列迁移，确保历史会话平滑兼容 */
+  private static migrateLegacyTables(db: Database): void {
+    const stmt = db.prepare('PRAGMA table_info(sessions)');
+    const columns = new Set<string>();
+    try {
+      while (stmt.step()) {
+        const row = stmt.getAsObject() as { name?: unknown };
+        if (typeof row.name === 'string') {
+          columns.add(row.name);
+        }
+      }
+    } finally {
+      stmt.free();
+    }
+
+    if (!columns.has('mode')) {
+      db.run(`ALTER TABLE sessions ADD COLUMN mode TEXT NOT NULL DEFAULT 'learn';`);
+    }
+    if (!columns.has('interview_config_json')) {
+      db.run('ALTER TABLE sessions ADD COLUMN interview_config_json TEXT;');
+    }
   }
 
   /** 查询多行记录并转换为键值对象数组 */

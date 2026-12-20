@@ -5,6 +5,10 @@
  */
 
 import { spawn } from 'node:child_process';
+import {
+  buildInterviewResumeHint,
+  buildInterviewSystemPrompt,
+} from '../prompts/interviewPrompt.js';
 import { buildLearnSystemPrompt, buildStyleHintPrefix } from '../prompts/learnPrompt.js';
 import type { AgentAdapter, AgentTurnOptions, RunningAgentTurn } from './types.js';
 
@@ -56,10 +60,18 @@ export class CodexCliAdapter implements AgentAdapter {
           '-',
         ];
 
-    // 首次会话将完整学习导师与组件协议注入到标准输入头部，续聊附带轻量讲解风格提醒
+    const isInterview = options.sessionMode === 'interview' && options.interviewConfig !== null;
+    const systemPrompt = isInterview
+      ? buildInterviewSystemPrompt(options.interviewConfig!)
+      : buildLearnSystemPrompt(options.learningStyle);
+    const resumeHint = isInterview
+      ? buildInterviewResumeHint(options.interviewConfig!)
+      : buildStyleHintPrefix(options.learningStyle);
+
+    // 首次会话将完整导师/面试官协议注入标准输入头部，续聊附带轻量角色与节奏提醒
     const stdinPayload = options.externalSessionId
-      ? `${buildStyleHintPrefix(options.learningStyle)}\n\n${options.prompt}`
-      : `[System Instructions]\n${buildLearnSystemPrompt(options.learningStyle)}\n\n[User Request]\n${options.prompt}`;
+      ? `${resumeHint}\n\n${options.prompt}`
+      : `[System Instructions]\n${systemPrompt}\n\n[User Request]\n${options.prompt}`;
 
     const child = spawn('codex', args, {
       cwd: options.cwd,
@@ -104,7 +116,10 @@ export class CodexCliAdapter implements AgentAdapter {
       }
 
       if (evtType === 'turn.started') {
-        options.callbacks.onStatus?.('thinking', 'Codex 正在分析项目与思考');
+        options.callbacks.onStatus?.(
+          'thinking',
+          isInterview ? '面试官正在审题并构思追问' : 'Codex 正在分析项目与思考',
+        );
         return;
       }
 

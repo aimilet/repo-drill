@@ -3,7 +3,13 @@
  * 由 claudeAdapter、codexAdapter 实现，并由 agentManager 与 sessionRoutes 调用。
  */
 
-import type { AgentEngine, LearningStyle, ToolActivityItem } from '@codelearn/shared';
+import type {
+  AgentEngine,
+  InterviewConfig,
+  LearningStyle,
+  SessionMode,
+  ToolActivityItem,
+} from '@codelearn/shared';
 
 export interface AgentTurnCallbacks {
   onExternalSessionId: (externalSessionId: string) => void;
@@ -20,6 +26,8 @@ export interface AgentTurnOptions {
   externalSessionId: string | null;
   readOnly: boolean;
   learningStyle: LearningStyle;
+  sessionMode: SessionMode;
+  interviewConfig: InterviewConfig | null;
   callbacks: AgentTurnCallbacks;
 }
 

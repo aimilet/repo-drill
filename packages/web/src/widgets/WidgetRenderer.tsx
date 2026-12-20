@@ -9,6 +9,7 @@ import {
   type ArchitectureGraphData,
   type ChartWidgetData,
   type CodeWalkthroughData,
+  type InterviewReportData,
   type NativeWidgetKind,
   type QuizData,
   type SequenceStepperData,
@@ -19,6 +20,7 @@ import { useWorkbenchStore } from '../stores/useWorkbenchStore';
 import { ArchitectureGraphWidget } from './ArchitectureGraphWidget';
 import { ChartWidget } from './ChartWidget';
 import { CodeWalkthroughWidget } from './CodeWalkthroughWidget';
+import { InterviewReportWidget } from './InterviewReportWidget';
 import { MermaidWidget } from './MermaidWidget';
 import { QuizWidget } from './QuizWidget';
 import { SandboxIframeWidget } from './SandboxIframeWidget';
@@ -135,6 +137,9 @@ export const WidgetRenderer: React.FC<Props> = ({ block, messageId, allowPin = t
             onError={setRuntimeError}
           />
         );
+        break;
+      case 'interview-report':
+        body = <InterviewReportWidget data={parsedNative.data as InterviewReportData} />;
         break;
       default:
         body = null;

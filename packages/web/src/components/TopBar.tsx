@@ -8,6 +8,7 @@ import {
   BookOpen,
   FolderPlus,
   GitBranch,
+  GraduationCap,
   Lock,
   RefreshCw,
   Settings,
@@ -21,9 +22,14 @@ import { useWorkbenchStore } from '../stores/useWorkbenchStore';
 interface TopBarProps {
   onOpenImport: () => void;
   onOpenSettings: () => void;
+  onOpenInterview: () => void;
 }
 
-export const TopBar: React.FC<TopBarProps> = ({ onOpenImport, onOpenSettings }) => {
+export const TopBar: React.FC<TopBarProps> = ({
+  onOpenImport,
+  onOpenSettings,
+  onOpenInterview,
+}) => {
   const projects = useWorkbenchStore((s) => s.projects);
   const activeProjectId = useWorkbenchStore((s) => s.activeProjectId);
   const sessions = useWorkbenchStore((s) => s.sessions);
@@ -169,6 +175,18 @@ export const TopBar: React.FC<TopBarProps> = ({ onOpenImport, onOpenSettings }) 
           <FolderPlus className="h-3.5 w-3.5" />
           导入项目
         </button>
+
+        {activeProject && (
+          <button
+            type="button"
+            onClick={onOpenInterview}
+            className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white shadow-xs hover:bg-indigo-700"
+            title="围绕当前项目真实代码开启一场模拟技术面试"
+          >
+            <GraduationCap className="h-3.5 w-3.5" />
+            模拟面试
+          </button>
+        )}
 
         {activeProject && (
           <button

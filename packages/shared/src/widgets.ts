@@ -14,6 +14,7 @@ export const NATIVE_WIDGET_KINDS: readonly NativeWidgetKind[] = [
   'quiz',
   'chart',
   'mermaid',
+  'interview-report',
 ] as const;
 
 /** 自由沙箱 HTML 组件标识 */
@@ -160,11 +161,56 @@ export const ChartWidgetSchema = z.object({
     .min(1),
 });
 
+/** 模拟面试复盘报告 Schema（综合评分、五维雷达、薄弱项回学与逐题复盘） */
+export const InterviewReportSchema = z.object({
+  title: z.string().min(1).default('模拟面试复盘报告'),
+  overallScore: z.number().min(0).max(100),
+  focusLabel: z.string().optional(),
+  difficultyLabel: z.string().optional(),
+  summary: z.string().min(1),
+  dimensions: z
+    .array(
+      z.object({
+        name: z.string().min(1),
+        score: z.number().min(0).max(100),
+        comment: z.string().optional(),
+      }),
+    )
+    .min(3)
+    .max(8),
+  weakPoints: z
+    .array(
+      z.object({
+        topic: z.string().min(1),
+        reason: z.string().min(1),
+        studyPrompt: z.string().min(1),
+        filePath: z.string().optional(),
+        line: z.number().int().positive().optional(),
+      }),
+    )
+    .default([]),
+  questions: z
+    .array(
+      z.object({
+        index: z.number().int().positive().optional(),
+        question: z.string().min(1),
+        score: z.number().min(0).max(100),
+        highlights: z.array(z.string()).default([]),
+        gaps: z.array(z.string()).default([]),
+        referenceAnswer: z.string().min(1),
+        filePath: z.string().optional(),
+        line: z.number().int().positive().optional(),
+      }),
+    )
+    .min(1),
+});
+
 export type ArchitectureGraphData = z.infer<typeof ArchitectureGraphSchema>;
 export type SequenceStepperData = z.infer<typeof SequenceStepperSchema>;
 export type CodeWalkthroughData = z.infer<typeof CodeWalkthroughSchema>;
 export type QuizData = z.infer<typeof QuizSchema>;
 export type ChartWidgetData = z.infer<typeof ChartWidgetSchema>;
+export type InterviewReportData = z.infer<typeof InterviewReportSchema>;
 
 export type ParsedWidgetResult<T = unknown> =
   | { ok: true; data: T }
@@ -202,6 +248,7 @@ export function parseNativeWidgetPayload(
     'code-walkthrough': CodeWalkthroughSchema,
     quiz: QuizSchema,
     chart: ChartWidgetSchema,
+    'interview-report': InterviewReportSchema,
   } as const;
 
   const parsed = schemaMap[kind].safeParse(jsonValue);
