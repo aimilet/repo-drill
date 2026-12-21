@@ -38,6 +38,8 @@ CREATE TABLE IF NOT EXISTS sessions (
   interview_config_json TEXT,
   external_session_id TEXT,
   read_only INTEGER NOT NULL DEFAULT 1,
+  last_context_tokens INTEGER,
+  context_window INTEGER,
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
   FOREIGN KEY (project_id) REFERENCES projects(id) ON DELETE CASCADE
@@ -128,6 +130,12 @@ export class AppDatabase {
     }
     if (!columns.has('interview_config_json')) {
       db.run('ALTER TABLE sessions ADD COLUMN interview_config_json TEXT;');
+    }
+    if (!columns.has('last_context_tokens')) {
+      db.run('ALTER TABLE sessions ADD COLUMN last_context_tokens INTEGER;');
+    }
+    if (!columns.has('context_window')) {
+      db.run('ALTER TABLE sessions ADD COLUMN context_window INTEGER;');
     }
   }
 

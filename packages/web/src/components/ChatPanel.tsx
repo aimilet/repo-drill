@@ -5,6 +5,7 @@
  */
 
 import type {
+  AgentStatusPhase,
   InterviewDifficulty,
   InterviewFocus,
   LearningStyle,
@@ -21,9 +22,11 @@ import {
   Cpu,
   Eye,
   EyeOff,
+  Gauge,
   GraduationCap,
   Layers,
   Loader2,
+  Minimize2,
   Send,
   Sparkles,
   Square,
@@ -121,9 +124,70 @@ const QUICK_CHIPS = [
   },
 ];
 
-/** 实时思考/查阅状态条（含耗时秒表，消除长思考期的卡顿感） */
+/** 将 Token 数量格式化为紧凑可读文案（如 48k / 1.0M） */
+function formatTokenShort(tokens: number): string {
+  if (tokens >= 1_000_000) {
+    return `${(tokens / 1_000_000).toFixed(1)}M`;
+  }
+  if (tokens >= 1_000) {
+    return `${Math.round(tokens / 1_000)}k`;
+  }
+  return String(tokens);
+}
+
+/** 顶部上下文占用胶囊：有窗口上限时展示进度条与百分比，无上限（如 Codex）仅展示单轮输入 Token 数 */
+const ContextUsageBadge: React.FC<{
+  contextTokens: number | null;
+  contextWindow: number | null;
+}> = ({ contextTokens, contextWindow }) => {
+  if (contextTokens === null || contextTokens <= 0) {
+    return null;
+  }
+
+  if (contextWindow !== null && contextWindow > 0) {
+    const percent = Math.min(100, Math.round((contextTokens / contextWindow) * 100));
+    const toneClass =
+      percent >= 85
+        ? 'border-rose-200 bg-rose-50 text-rose-700'
+        : percent >= 70
+          ? 'border-amber-200 bg-amber-50 text-amber-800'
+          : 'border-slate-200 bg-slate-50 text-slate-600';
+    const barClass =
+      percent >= 85 ? 'bg-rose-500' : percent >= 70 ? 'bg-amber-500' : 'bg-blue-500';
+
+    return (
+      <div
+        className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-0.5 text-[11px] font-medium ${toneClass}`}
+        title={`当前会话上下文约 ${contextTokens.toLocaleString()} / ${contextWindow.toLocaleString()} tokens（接近上限时底层 CLI 会自动压缩历史对话）`}
+      >
+        <Gauge className="h-3 w-3 shrink-0" />
+        <span className="h-1.5 w-10 overflow-hidden rounded-full bg-black/10">
+          <span
+            className={`block h-full rounded-full transition-all ${barClass}`}
+            style={{ width: `${Math.max(4, percent)}%` }}
+          />
+        </span>
+        <span className="font-mono">
+          {percent}% · {formatTokenShort(contextTokens)}/{formatTokenShort(contextWindow)}
+        </span>
+      </div>
+    );
+  }
+
+  return (
+    <div
+      className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 py-0.5 text-[11px] font-medium text-slate-600"
+      title={`最近一轮输入上下文约 ${contextTokens.toLocaleString()} tokens（当前引擎未上报窗口上限）`}
+    >
+      <Gauge className="h-3 w-3 shrink-0 text-slate-400" />
+      <span className="font-mono">上下文 {formatTokenShort(contextTokens)}</span>
+    </div>
+  );
+};
+
+/** 实时思考/查阅/自动压缩状态条（含耗时秒表，消除长思考与压缩等待期的卡顿感） */
 const StreamingStatusBanner: React.FC<{
-  phase: 'thinking' | 'reading' | 'writing';
+  phase: AgentStatusPhase;
   detail: string | null;
   startedAt: number | null;
 }> = ({ phase, detail, startedAt }) => {
@@ -137,17 +201,47 @@ const StreamingStatusBanner: React.FC<{
     return () => window.clearInterval(timer);
   }, [startedAt]);
 
-  const phaseLabel =
-    phase === 'reading' ? '正在查阅项目资料' : phase === 'writing' ? '正在组织讲解与图解' : '正在深度思考';
+  const isCompacting = phase === 'compacting';
+  const phaseLabel = isCompacting
+    ? '正在自动压缩历史上下文'
+    : phase === 'reading'
+      ? '正在查阅项目资料'
+      : phase === 'writing'
+        ? '正在组织讲解与图解'
+        : '正在深度思考';
 
   return (
-    <div className="mb-2.5 flex items-center justify-between gap-2 rounded-lg border border-blue-100 bg-blue-50/70 px-3 py-2 text-xs text-blue-800">
+    <div
+      className={`mb-2.5 flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-xs ${
+        isCompacting
+          ? 'border-amber-200 bg-amber-50/90 text-amber-900'
+          : 'border-blue-100 bg-blue-50/70 text-blue-800'
+      }`}
+    >
       <div className="flex min-w-0 items-center gap-2">
-        <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin text-blue-600" />
+        <Loader2
+          className={`h-3.5 w-3.5 shrink-0 animate-spin ${
+            isCompacting ? 'text-amber-600' : 'text-blue-600'
+          }`}
+        />
         <span className="font-medium">{phaseLabel}</span>
-        {detail && <span className="truncate font-mono text-[11px] text-blue-600/80">· {detail}</span>}
+        {detail && (
+          <span
+            className={`truncate font-mono text-[11px] ${
+              isCompacting ? 'text-amber-700/90' : 'text-blue-600/80'
+            }`}
+          >
+            · {detail}
+          </span>
+        )}
       </div>
-      <span className="shrink-0 font-mono text-[11px] text-blue-600">{elapsedSec}s</span>
+      <span
+        className={`shrink-0 font-mono text-[11px] ${
+          isCompacting ? 'text-amber-700' : 'text-blue-600'
+        }`}
+      >
+        {elapsedSec}s
+      </span>
     </div>
   );
 };
@@ -397,7 +491,11 @@ export const ChatPanel: React.FC<{
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <ContextUsageBadge
+              contextTokens={activeSession?.lastContextTokens ?? null}
+              contextWindow={activeSession?.contextWindow ?? null}
+            />
             <button
               type="button"
               onClick={() => setClosedBookMode(!closedBookMode)}
@@ -459,29 +557,35 @@ export const ChatPanel: React.FC<{
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5">
-            <Layers className="h-3.5 w-3.5 text-slate-400" />
-            <span className="text-slate-500">讲解风格：</span>
-            <div className="inline-flex rounded-lg bg-slate-100 p-0.5">
-              {LEARNING_STYLES.map((st) => {
-                const active = learningStyle === st.value;
-                return (
-                  <button
-                    key={st.value}
-                    type="button"
-                    title={st.desc}
-                    onClick={() => setLearningStyle(st.value)}
-                    className={`rounded-md px-2.5 py-0.5 text-[11px] font-medium transition ${
-                      active
-                        ? 'bg-blue-600 text-white shadow-xs'
-                        : 'text-slate-600 hover:text-slate-900'
-                    }`}
-                  >
-                    {st.label}
-                  </button>
-                );
-              })}
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center gap-1.5">
+              <Layers className="h-3.5 w-3.5 text-slate-400" />
+              <span className="text-slate-500">讲解风格：</span>
+              <div className="inline-flex rounded-lg bg-slate-100 p-0.5">
+                {LEARNING_STYLES.map((st) => {
+                  const active = learningStyle === st.value;
+                  return (
+                    <button
+                      key={st.value}
+                      type="button"
+                      title={st.desc}
+                      onClick={() => setLearningStyle(st.value)}
+                      className={`rounded-md px-2.5 py-0.5 text-[11px] font-medium transition ${
+                        active
+                          ? 'bg-blue-600 text-white shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      {st.label}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
+            <ContextUsageBadge
+              contextTokens={activeSession?.lastContextTokens ?? null}
+              contextWindow={activeSession?.contextWindow ?? null}
+            />
           </div>
         </div>
       )}
@@ -595,6 +699,12 @@ export const ChatPanel: React.FC<{
                 detail={streaming.statusDetail}
                 startedAt={streaming.startedAt}
               />
+              {streaming.compactionNotice && (
+                <div className="mb-2.5 flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50/70 px-3 py-1.5 text-[11px] font-medium text-amber-800">
+                  <Minimize2 className="h-3.5 w-3.5 shrink-0 text-amber-600" />
+                  <span>{streaming.compactionNotice}</span>
+                </div>
+              )}
               <ToolActivityBar tools={streaming.tools} />
               {(streaming.markdown || streaming.widgets.length > 0) && (
                 <RichAssistantContent markdown={streaming.markdown} widgets={streaming.widgets} />

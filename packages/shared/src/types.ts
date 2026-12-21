@@ -62,6 +62,26 @@ export interface ProjectDTO {
   updatedAt: string;
 }
 
+/** 底层 CLI 推理阶段标识（含上下文自动压缩状态） */
+export type AgentStatusPhase = 'thinking' | 'reading' | 'writing' | 'compacting';
+
+/** 单轮对话的 Token 消耗与当前上下文窗口占用快照 */
+export interface AgentUsage {
+  inputTokens?: number;
+  outputTokens?: number;
+  /** 本轮结束时单次请求的真实上下文占用（Token 数） */
+  contextTokens?: number;
+  /** 底层模型上下文窗口上限（仅在 CLI 明确上报时填充） */
+  contextWindow?: number;
+}
+
+/** 底层 CLI 触发上下文压缩后的边界元信息 */
+export interface ContextCompactionInfo {
+  trigger?: 'auto' | 'manual';
+  preTokens?: number;
+  postTokens?: number;
+}
+
 /** 项目下的单条学习或模拟面试会话 */
 export interface SessionDTO {
   id: string;
@@ -72,6 +92,8 @@ export interface SessionDTO {
   interviewConfig: InterviewConfig | null;
   externalSessionId: string | null;
   readOnly: boolean;
+  lastContextTokens: number | null;
+  contextWindow: number | null;
   createdAt: string;
   updatedAt: string;
 }
@@ -170,13 +192,14 @@ export interface GitRefsDTO {
 /** 后端推送给前端的统一 Agent SSE 事件协议 */
 export type AgentEvent =
   | { type: 'session_ready'; sessionId: string; externalSessionId?: string; engine: AgentEngine }
-  | { type: 'status'; phase: 'thinking' | 'reading' | 'writing'; detail?: string }
+  | { type: 'status'; phase: AgentStatusPhase; detail?: string }
+  | ({ type: 'context_compacted' } & ContextCompactionInfo)
   | { type: 'tool_activity'; id: string; tool: string; target?: string; status: 'running' | 'done' }
   | { type: 'text_delta'; delta: string }
   | { type: 'widget_start'; id: string; mode: WidgetMode; kind: WidgetKind }
   | { type: 'widget_delta'; id: string; chunk: string }
   | { type: 'widget_end'; id: string }
-  | { type: 'turn_complete'; messageId: string; usage?: { inputTokens?: number; outputTokens?: number } }
+  | { type: 'turn_complete'; messageId: string; usage?: AgentUsage }
   | { type: 'error'; code: string; message: string };
 
 /** GitHub 仓库克隆 SSE 进度事件 */

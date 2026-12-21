@@ -81,3 +81,21 @@ export function buildStyleHintPrefix(style: LearningStyle): string {
   }
   return '[回答风格要求：请结合真实源码文件、核心函数、行号与状态流转做深入剖析]';
 }
+
+/** 精简版双轨 Widget 围栏契约速查，防止 Codex 在长会话自动压缩后丢失输出协议 */
+export function buildWidgetContractReminder(): string {
+  return [
+    '[交互组件协议速查（如适用可嵌入 fenced code block，JSON 严禁注释与尾逗号）]',
+    '- widget:architecture-graph → {title, description?, groups:[{id,label,summary,layer}], nodes:[{id,label,group,summary?,filePath?,line?}], edges:[{source,target,label?}]}（3~5 个分层 group，每组 2~4 个核心节点）',
+    '- widget:sequence-stepper → {title, description?, steps:[{title,actor,description,filePath?,line?,state?}]}',
+    '- widget:code-walkthrough → {title, description?, items:[{title,filePath,startLine?,endLine?,language?,snippet,explanation}]}',
+    '- widget:quiz → {title, questions:[{prompt,codeSnippet?,options,answerIndex,explanation,filePath?,line?}]}',
+    '- widget:chart → {title, description?, chartType:"bar"|"line"|"pie"|"radar", categories?, series:[{name,data}]}',
+    '- mermaid（流程图/状态机）或 widget:interactive-html（自包含无外网 CDN，可调用 window.learnBridge.openFile/askAI/resize）',
+  ].join('\n');
+}
+
+/** Codex 续聊防漂移提醒：同时附带当前讲解风格与精简 Widget 契约，免疫上下文压缩 */
+export function buildCodexLearnResumeHint(style: LearningStyle): string {
+  return `${buildStyleHintPrefix(style)}\n${buildWidgetContractReminder()}`;
+}

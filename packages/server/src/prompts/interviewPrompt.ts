@@ -131,9 +131,13 @@ export function buildInterviewSystemPrompt(config: InterviewConfig): string {
   ].join('\n');
 }
 
-/** 续聊（Codex resume）时的轻量面试节奏提醒，防止多轮后漂移为普通问答 */
+/** 续聊（Codex resume）时的轻量面试节奏与报告协议提醒，防止长会话或压缩后漂移 */
 export function buildInterviewResumeHint(config: InterviewConfig): string {
   const focusLabel = FOCUS_LABELS[config.focus];
   const difficultyLabel = DIFFICULTY_LABELS[config.difficulty];
-  return `[面试官模式提醒：视角=${focusLabel}，难度=${difficultyLabel}，总题量=${config.questionCount}题。每次只问 1 题或 1 个精准追问，不提前剧透答案；若全部题目完成或候选人要求结束面试，请务必输出合法的 widget:interview-report JSON 复盘报告]`;
+  const scopeHint = config.targetScope ? `，范围=${config.targetScope}` : '';
+  return [
+    `[面试官模式提醒：视角=${focusLabel}，难度=${difficultyLabel}，总题量=${config.questionCount}题${scopeHint}。每次严格只问 1 题或 1 个精准追问，标明【第 X/${config.questionCount} 题】且不提前剧透答案]`,
+    '[若全部题目完成或候选人要求结束面试，必须输出合法 JSON 的 widget:interview-report（严禁注释与尾逗号），必填字段：title, overallScore(0~100), focusLabel, difficultyLabel, summary, dimensions:[{name,score,comment}], weakPoints:[{topic,reason,studyPrompt,filePath?,line?}], questions:[{index,question,score,highlights,gaps,referenceAnswer,filePath?,line?}]]',
+  ].join('\n');
 }

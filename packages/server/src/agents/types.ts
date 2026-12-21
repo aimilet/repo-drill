@@ -5,6 +5,9 @@
 
 import type {
   AgentEngine,
+  AgentStatusPhase,
+  AgentUsage,
+  ContextCompactionInfo,
   InterviewConfig,
   LearningStyle,
   SessionMode,
@@ -13,10 +16,11 @@ import type {
 
 export interface AgentTurnCallbacks {
   onExternalSessionId: (externalSessionId: string) => void;
-  onStatus?: (phase: 'thinking' | 'reading' | 'writing', detail?: string) => void;
+  onStatus?: (phase: AgentStatusPhase, detail?: string) => void;
+  onContextCompacted?: (info: ContextCompactionInfo) => void;
   onToolActivity: (item: ToolActivityItem) => void;
   onTextDelta: (delta: string) => void;
-  onComplete: (usage?: { inputTokens?: number; outputTokens?: number }) => void;
+  onComplete: (usage?: AgentUsage) => void;
   onError: (code: string, message: string) => void;
 }
 

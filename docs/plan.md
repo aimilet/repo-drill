@@ -98,7 +98,7 @@ CodeLearn Studio 是一个本地运行的单机 Web 应用（浏览器访问 `ht
 | **启动命令（MVP）** | `claude -p --output-format stream-json --verbose --include-partial-messages` | `codex exec --json --sandbox read-only` |
 | **多轮续聊** | 记录 `session_id`，后续轮次追加 `--resume <session_id>` | 记录 `thread_id`，后续轮次调用 `codex exec resume <thread_id> --json` |
 | **进阶常驻模式（Phase 2/3）** | 支持 `--input-format stream-json` 双向流 | 切换至 `codex app-server`（stdio JSON-RPC 2.0），支持中途打断与审批转发 |
-| **提示词注入** | `--append-system-prompt <learnPrompt>` | 首次会话通过系统指令或 `--config` 注入同一份学习与组件规范 Prompt |
+| **提示词注入** | `--append-system-prompt <learnPrompt>` | 首轮在 stdin 注入完整学习/面试 Prompt，续聊每轮附带讲解风格/面试节奏与精简 Widget 契约速查以防压缩漂移 |
 | **默认只读保护** | `--permission-mode dontAsk --allowedTools "Read,Glob,Grep" --disallowedTools "Edit,Write,NotebookEdit"`（可配置白名单放行 `Bash(git log *)` 等只读命令） | `--sandbox read-only` + `approval_policy="never"`（OS 级沙箱禁止写文件） |
 | **未知字段兼容** | JSON 解析按行容错，忽略未识别的扩展字段，原始事件可写入会话调试日志 | 同左 |
 
@@ -106,13 +106,19 @@ CodeLearn Studio 是一个本地运行的单机 Web 应用（浏览器访问 `ht
 
 ```ts
 export type AgentEvent =
-  | { type: 'session_ready'; sessionId: string; engine: 'claude' | 'codex' }
+  | { type: 'session_ready'; sessionId: string; externalSessionId?: string; engine: 'claude' | 'codex' }
+  | { type: 'status'; phase: 'thinking' | 'reading' | 'writing' | 'compacting'; detail?: string }
+  | { type: 'context_compacted'; trigger?: 'auto' | 'manual'; preTokens?: number; postTokens?: number }
   | { type: 'tool_activity'; id: string; tool: string; target?: string; status: 'running' | 'done' }
   | { type: 'text_delta'; delta: string }
   | { type: 'widget_start'; id: string; mode: 'native' | 'sandbox'; kind: string }
   | { type: 'widget_delta'; id: string; chunk: string }
   | { type: 'widget_end'; id: string }
-  | { type: 'turn_complete'; usage?: { inputTokens?: number; outputTokens?: number } }
+  | {
+      type: 'turn_complete';
+      messageId: string;
+      usage?: { inputTokens?: number; outputTokens?: number; contextTokens?: number; contextWindow?: number };
+    }
   | { type: 'error'; code: string; message: string };
 ```
 

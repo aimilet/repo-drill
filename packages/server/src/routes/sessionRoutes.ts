@@ -6,6 +6,7 @@
 import crypto from 'node:crypto';
 import type {
   AgentEvent,
+  AgentUsage,
   InterviewConfig,
   MessageDTO,
   SessionDTO,
@@ -31,6 +32,8 @@ interface SessionRow extends Record<string, unknown> {
   interview_config_json: string | null;
   external_session_id: string | null;
   read_only: number;
+  last_context_tokens: number | null;
+  context_window: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -81,6 +84,8 @@ function mapSessionRow(row: SessionRow): SessionDTO {
     interviewConfig: mode === 'interview' ? parseInterviewConfig(row.interview_config_json) : null,
     externalSessionId: row.external_session_id,
     readOnly: Boolean(row.read_only),
+    lastContextTokens: typeof row.last_context_tokens === 'number' ? row.last_context_tokens : null,
+    contextWindow: typeof row.context_window === 'number' ? row.context_window : null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -326,7 +331,7 @@ export function registerSessionRoutes(
       },
     });
 
-    const persistAssistantMessage = (): string => {
+    const persistAssistantMessage = (usage?: AgentUsage): string => {
       const assistantMsgId = `msg_${crypto.randomBytes(6).toString('hex')}`;
       if (persisted) {
         return assistantMsgId;
@@ -345,11 +350,23 @@ export function registerSessionRoutes(
           doneAt,
         ],
       );
-      db.execute('UPDATE sessions SET external_session_id = ?, updated_at = ? WHERE id = ?', [
-        latestExternalSessionId,
-        doneAt,
-        sessionId,
-      ]);
+      const nextContextTokens =
+        typeof usage?.contextTokens === 'number' && usage.contextTokens > 0
+          ? Math.round(usage.contextTokens)
+          : null;
+      const nextContextWindow =
+        typeof usage?.contextWindow === 'number' && usage.contextWindow > 0
+          ? Math.round(usage.contextWindow)
+          : null;
+      db.execute(
+        `UPDATE sessions
+         SET external_session_id = ?,
+             last_context_tokens = COALESCE(?, last_context_tokens),
+             context_window = COALESCE(?, context_window),
+             updated_at = ?
+         WHERE id = ?`,
+        [latestExternalSessionId, nextContextTokens, nextContextWindow, doneAt, sessionId],
+      );
       return assistantMsgId;
     };
 
@@ -400,6 +417,16 @@ export function registerSessionRoutes(
           onStatus(phase, detail) {
             emit({ type: 'status', phase, detail });
           },
+          onContextCompacted(info) {
+            if (typeof info.postTokens === 'number' && info.postTokens > 0) {
+              db.execute('UPDATE sessions SET last_context_tokens = ? WHERE id = ?', [
+                Math.round(info.postTokens),
+                sessionId,
+              ]);
+            }
+            app.log.info({ sessionId, engine: session.engine, ...info }, '检测到底层 CLI 上下文压缩');
+            emit({ type: 'context_compacted', ...info });
+          },
           onToolActivity(item) {
             const prev = toolMap.get(item.id);
             const merged: ToolActivityItem = {
@@ -416,7 +443,7 @@ export function registerSessionRoutes(
           },
           onComplete(usage) {
             parser.finish();
-            const messageId = persistAssistantMessage();
+            const messageId = persistAssistantMessage(usage);
             emit({ type: 'turn_complete', messageId, usage });
             sse.close();
           },

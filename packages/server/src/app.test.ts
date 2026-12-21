@@ -47,9 +47,15 @@ describe('Server API 端到端集成', () => {
             status: 'running',
           });
           options.callbacks.onToolActivity({ id: 'tool_1', tool: 'Read', status: 'done' });
+          options.callbacks.onContextCompacted?.({ trigger: 'auto', preTokens: 150000, postTokens: 20000 });
           options.callbacks.onTextDelta('入口函数位于 `src/app.ts:1`。\n```widget:architecture-graph\n');
           options.callbacks.onTextDelta('{"title":"启动图","nodes":[{"id":"boot","label":"boot","filePath":"src/app.ts","line":1}],"edges":[]}\n```\n讲解完毕。');
-          options.callbacks.onComplete({ inputTokens: 100, outputTokens: 50 });
+          options.callbacks.onComplete({
+            inputTokens: 100,
+            outputTokens: 50,
+            contextTokens: 25600,
+            contextWindow: 200000,
+          });
         })();
         return { abort() {}, done };
       },
@@ -114,8 +120,21 @@ describe('Server API 端到端集成', () => {
         payload: { prompt: '请画一下启动架构图' },
       });
       expect(chatRes.statusCode).toBe(200);
+      expect(chatRes.body).toContain('"type":"context_compacted"');
       expect(chatRes.body).toContain('"type":"widget_start"');
       expect(chatRes.body).toContain('"type":"turn_complete"');
+
+      // 会话列表应持久化最新的上下文占用与窗口上限
+      const sessionsAfterRes = await app.inject({
+        method: 'GET',
+        url: `/api/projects/${project.id}/sessions`,
+      });
+      expect(sessionsAfterRes.statusCode).toBe(200);
+      expect(sessionsAfterRes.json()[0]).toMatchObject({
+        id: session.id,
+        lastContextTokens: 25600,
+        contextWindow: 200000,
+      });
 
       const historyRes = await app.inject({
         method: 'GET',
@@ -385,11 +404,23 @@ describe('Server API 端到端集成', () => {
 
     const upgraded = await AppDatabase.open(legacyDbPath);
     try {
-      const row = upgraded.queryOne<{ id: string; mode: string; interview_config_json: string | null }>(
-        'SELECT id, mode, interview_config_json FROM sessions WHERE id = ?',
+      const row = upgraded.queryOne<{
+        id: string;
+        mode: string;
+        interview_config_json: string | null;
+        last_context_tokens: number | null;
+        context_window: number | null;
+      }>(
+        'SELECT id, mode, interview_config_json, last_context_tokens, context_window FROM sessions WHERE id = ?',
         ['s1'],
       );
-      expect(row).toEqual({ id: 's1', mode: 'learn', interview_config_json: null });
+      expect(row).toEqual({
+        id: 's1',
+        mode: 'learn',
+        interview_config_json: null,
+        last_context_tokens: null,
+        context_window: null,
+      });
     } finally {
       upgraded.close();
     }

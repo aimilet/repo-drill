@@ -5,6 +5,7 @@
 
 import type {
   AgentEngine,
+  AgentStatusPhase,
   AppSettingsDTO,
   EnvCheckResult,
   FileContentDTO,
@@ -36,12 +37,26 @@ interface StreamingState {
   active: boolean;
   sessionId: string | null;
   startedAt: number | null;
-  statusPhase: 'thinking' | 'reading' | 'writing';
+  statusPhase: AgentStatusPhase;
   statusDetail: string | null;
+  compactionNotice: string | null;
   markdown: string;
   tools: ToolActivityItem[];
   widgets: WidgetBlockDTO[];
   error: string | null;
+}
+
+/** 格式化压缩边界提示文案（如：已自动压缩历史上下文（162k → 18k）） */
+function formatCompactionNotice(preTokens?: number, postTokens?: number): string {
+  const fmt = (n: number) =>
+    n >= 1_000_000 ? `${(n / 1_000_000).toFixed(1)}M` : n >= 1_000 ? `${Math.round(n / 1_000)}k` : String(n);
+  if (preTokens && postTokens) {
+    return `已自动压缩历史上下文（${fmt(preTokens)} → ${fmt(postTokens)}）`;
+  }
+  if (preTokens) {
+    return `已自动压缩历史上下文（压缩前 ${fmt(preTokens)}）`;
+  }
+  return '已自动压缩历史上下文，继续当前对话';
 }
 
 interface WorkbenchStore {
@@ -110,6 +125,7 @@ const initialStreaming: StreamingState = {
   startedAt: null,
   statusPhase: 'thinking',
   statusDetail: null,
+  compactionNotice: null,
   markdown: '',
   tools: [],
   widgets: [],
@@ -378,6 +394,7 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get) => ({
         startedAt: Date.now(),
         statusPhase: 'thinking',
         statusDetail: '正在启动本地 CLI 并读取项目上下文',
+        compactionNotice: null,
         markdown: '',
         tools: [],
         widgets: [],
@@ -401,6 +418,39 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get) => ({
                   statusDetail: evt.detail ?? null,
                 },
               };
+            }
+            if (evt.type === 'context_compacted') {
+              const notice = formatCompactionNotice(evt.preTokens, evt.postTokens);
+              return {
+                streaming: {
+                  ...st,
+                  compactionNotice: notice,
+                },
+                sessions:
+                  typeof evt.postTokens === 'number' && evt.postTokens > 0
+                    ? state.sessions.map((s) =>
+                        s.id === sessionId ? { ...s, lastContextTokens: evt.postTokens! } : s,
+                      )
+                    : state.sessions,
+              };
+            }
+            if (evt.type === 'turn_complete' && evt.usage) {
+              const nextTokens = evt.usage.contextTokens;
+              const nextWindow = evt.usage.contextWindow;
+              if (nextTokens !== undefined || nextWindow !== undefined) {
+                return {
+                  sessions: state.sessions.map((s) =>
+                    s.id === sessionId
+                      ? {
+                          ...s,
+                          lastContextTokens: nextTokens ?? s.lastContextTokens,
+                          contextWindow: nextWindow ?? s.contextWindow,
+                        }
+                      : s,
+                  ),
+                };
+              }
+              return state;
             }
             if (evt.type === 'text_delta') {
               return {
@@ -475,8 +525,9 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get) => ({
       }
     } finally {
       const latestError = get().streaming.error;
+      const latestCompactionNotice = get().streaming.compactionNotice;
       const projectId = get().activeProjectId;
-      // 刷新数据库中的完整消息与更新后的会话标题/externalSessionId
+      // 刷新数据库中的完整消息与更新后的会话标题/externalSessionId/上下文用量
       const [messages, sessions] = await Promise.all([
         api.listMessages(sessionId),
         projectId ? api.listSessions(projectId) : Promise.resolve(get().sessions),
@@ -487,6 +538,9 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get) => ({
         streamAbortController: null,
         streaming: { ...initialStreaming, error: latestError },
       });
+      if (latestCompactionNotice && !latestError) {
+        get().showToast(latestCompactionNotice);
+      }
     }
   },
 
