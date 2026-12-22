@@ -23,6 +23,7 @@ import type {
 } from '@codelearn/shared';
 import { create } from 'zustand';
 import { api } from '../lib/api';
+import { splitPathAndLineRange } from '../lib/markdownCitations';
 
 interface CodePanelState {
   open: boolean;
@@ -556,6 +557,13 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get) => ({
   async openFile(filePath, startLine, endLine) {
     const projectId = get().activeProjectId;
     if (!projectId) return;
+
+    // 统一兼容调用方直接传入带行号后缀的路径（如 "src/api.ts:12-35" 或 "src/api.ts#L12"）
+    const parsed = splitPathAndLineRange(filePath);
+    const targetPath = parsed.pathPart;
+    const resolvedStart = startLine ?? parsed.startLine;
+    const resolvedEnd = endLine ?? parsed.endLine ?? resolvedStart;
+
     const currentSession = get().sessions.find((s) => s.id === get().activeSessionId);
     if (currentSession?.mode === 'interview' && get().closedBookMode) {
       set({ closedBookMode: false });
@@ -567,20 +575,20 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get) => ({
         open: true,
         loading: true,
         error: null,
-        highlightStart: startLine ?? null,
-        highlightEnd: endLine ?? startLine ?? null,
+        highlightStart: resolvedStart ?? null,
+        highlightEnd: resolvedEnd ?? null,
       },
     }));
     try {
-      const file = await api.readFile(projectId, filePath);
+      const file = await api.readFile(projectId, targetPath);
       set({
         codePanel: {
           open: true,
           loading: false,
           error: null,
           file,
-          highlightStart: startLine ?? null,
-          highlightEnd: endLine ?? startLine ?? null,
+          highlightStart: resolvedStart ?? null,
+          highlightEnd: resolvedEnd ?? null,
         },
       });
     } catch (err) {

@@ -32,9 +32,9 @@ import {
   Square,
   Terminal,
 } from 'lucide-react';
-import { marked } from 'marked';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { api } from '../lib/api';
+import { isExternalHref, parseFileCitation, renderCitationHtml } from '../lib/markdownCitations';
 import { useWorkbenchStore } from '../stores/useWorkbenchStore';
 import { WidgetRenderer } from '../widgets/WidgetRenderer';
 
@@ -291,38 +291,39 @@ const ToolActivityBar: React.FC<{ tools: ToolActivityItem[] }> = ({ tools }) => 
   );
 };
 
-/** 渲染纯 Markdown 文本段，并将行内 `path/to/file.ext:line` 替换为可点击跳转右侧源码的按钮 */
+/** 渲染纯 Markdown 文本段，并将源码链接及行内 `path:line` 替换为可点击跳转右侧源码的按钮 */
 const MarkdownSegment: React.FC<{ text: string }> = ({ text }) => {
   const openFile = useWorkbenchStore((s) => s.openFile);
 
   const sanitizedHtml = useMemo(() => {
-    const rawHtml = marked.parse(text, { async: false, breaks: true }) as string;
-    const clean = DOMPurify.sanitize(rawHtml);
-    return clean.replace(
-      /<code>([A-Za-z0-9_./-]+\.[A-Za-z0-9]+)(?::(\d+)(?:-(\d+))?)?<\/code>/g,
-      (_full, filePath: string, startLine?: string, endLine?: string) => {
-        if (
-          !filePath.includes('/') &&
-          !/\.(ts|tsx|js|jsx|py|go|rs|java|json|md|css|html|yml|yaml|toml|sql)$/.test(filePath)
-        ) {
-          return _full;
-        }
-        const label = startLine
-          ? `${filePath}:${startLine}${endLine ? `-${endLine}` : ''}`
-          : filePath;
-        return `<button type="button" class="file-cite-btn" data-file="${filePath}" data-start="${startLine ?? ''}" data-end="${endLine ?? ''}">${label}</button>`;
-      },
-    );
+    const rawHtml = renderCitationHtml(text);
+    return DOMPurify.sanitize(rawHtml, { ADD_ATTR: ['target'] });
   }, [text]);
 
   const handleClick = (e: React.MouseEvent<HTMLDivElement>) => {
-    const target = (e.target as HTMLElement).closest<HTMLButtonElement>('.file-cite-btn');
-    if (!target) return;
-    const filePath = target.dataset.file;
-    if (!filePath) return;
-    const startLine = target.dataset.start ? Number(target.dataset.start) : undefined;
-    const endLine = target.dataset.end ? Number(target.dataset.end) : undefined;
-    void openFile(filePath, startLine, endLine);
+    const btn = (e.target as HTMLElement).closest<HTMLButtonElement>('.file-cite-btn');
+    if (btn) {
+      e.preventDefault();
+      e.stopPropagation();
+      const filePath = btn.dataset.file;
+      if (!filePath) return;
+      const startLine = btn.dataset.start ? Number(btn.dataset.start) : undefined;
+      const endLine = btn.dataset.end ? Number(btn.dataset.end) : undefined;
+      void openFile(filePath, startLine, endLine);
+      return;
+    }
+
+    // 兜底拦截所有非外链的 <a> 点击，防止任何相对路径链接触发 SPA 导航刷新页面
+    const anchor = (e.target as HTMLElement).closest<HTMLAnchorElement>('a[href]');
+    if (!anchor) return;
+    const rawHref = anchor.getAttribute('href') ?? '';
+    if (isExternalHref(rawHref)) return;
+
+    e.preventDefault();
+    const fallbackCitation = parseFileCitation(rawHref, { fromLinkHref: true });
+    if (fallbackCitation) {
+      void openFile(fallbackCitation.filePath, fallbackCitation.startLine, fallbackCitation.endLine);
+    }
   };
 
   return (

@@ -33,6 +33,7 @@ export function buildLearnSystemPrompt(style: LearningStyle = 'plain'): string {
     '1. 所有事实必须基于你实际阅读到的项目文档（README、设计文档、配置）与真实源码，不编造不存在的模块、文件或设计动机。',
     '2. 默认使用简体中文，结构清晰、层次分明、重点突出。',
     '3. 当可视化图表或可交互小工具比纯文字更直观时，主动嵌入下方约定的交互组件代码块。',
+    '4. 引用项目源码文件时优先使用相对项目根目录的完整路径（如 `src/index.ts:42` 或 `src/index.ts:12-35`），避免仅写容易重名的短文件名。',
     '',
     '## 表达风格要求',
     ...STYLE_INSTRUCTIONS[style],

@@ -11,7 +11,7 @@
     "dev:server": "npm run build -w @codelearn/shared && npm run dev -w @codelearn/server",
     "dev:web": "npm run build -w @codelearn/shared && npm run dev -w @codelearn/web",
     "start": "npm run start -w @codelearn/server",
-    "test": "npm run test -w @codelearn/shared && npm run test -w @codelearn/server",
+    "test": "npm run test -w @codelearn/shared && npm run test -w @codelearn/server && npm run test -w @codelearn/web",
     "typecheck": "npm run typecheck -w @codelearn/shared && npm run typecheck -w @codelearn/server && npm run typecheck -w @codelearn/web"
   },
   "devDependencies": {

@@ -7,7 +7,12 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { listProjectTree, readProjectFile, resolveSafeProjectPath } from './fileService.js';
+import {
+  listProjectTree,
+  readProjectFile,
+  resolveProjectFilePath,
+  resolveSafeProjectPath,
+} from './fileService.js';
 import { assertSafeGitRef, parseGithubRepoInput } from './gitService.js';
 import { normalizeUserPath } from './pathUtils.js';
 
@@ -80,6 +85,51 @@ describe('fileService 路径与文件安全边界', () => {
     const content = readProjectFile(root, 'index.ts');
     expect(content.language).toBe('typescript');
     expect(content.lineCount).toBe(2);
+  });
+
+  it('支持短文件名与截断路径唯一后缀回退，优先忽略隐藏目录副本且严格防越界', () => {
+    const root = createTempDir();
+    const outside = createTempDir();
+    fs.writeFileSync(path.join(outside, 'outside.js'), 'export const bad = true;\n');
+
+    const assetsDir = path.join(root, 'src', 'main', 'resources', 'static', 'assets');
+    fs.mkdirSync(assetsDir, { recursive: true });
+    fs.writeFileSync(path.join(assetsDir, 'protocol.js'), 'export const proto = 1;\n');
+    fs.writeFileSync(path.join(assetsDir, 'api.js'), 'export const api = 2;\n');
+
+    // 模拟 .local 构建备份副本，不应导致源码短名解析歧义
+    const backupDir = path.join(root, '.local', 'restart-build', 'src', 'main', 'resources', 'static', 'assets');
+    fs.mkdirSync(backupDir, { recursive: true });
+    fs.writeFileSync(path.join(backupDir, 'protocol.js'), 'export const oldProto = 0;\n');
+
+    // 模拟两个正常模块下的重名文件
+    fs.mkdirSync(path.join(root, 'mod-a'), { recursive: true });
+    fs.mkdirSync(path.join(root, 'mod-b'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'mod-a', 'index.js'), 'a\n');
+    fs.writeFileSync(path.join(root, 'mod-b', 'index.js'), 'b\n');
+
+    // 短文件名唯一命中并忽略 .local 副本
+    const protoFile = readProjectFile(root, 'protocol.js');
+    expect(protoFile.path).toBe('src/main/resources/static/assets/protocol.js');
+    expect(protoFile.content).toContain('proto = 1');
+
+    // 截断尾部路径唯一命中
+    const apiFile = readProjectFile(root, 'static/assets/api.js');
+    expect(apiFile.path).toBe('src/main/resources/static/assets/api.js');
+
+    // 兼容项目内绝对路径与 file:// 前缀
+    const absResolved = resolveProjectFilePath(
+      root,
+      `file://${path.join(assetsDir, 'api.js')}`,
+    );
+    expect(absResolved.relativePath).toBe('src/main/resources/static/assets/api.js');
+
+    // 重名正常源码文件给出明确候选提示
+    expect(() => readProjectFile(root, 'index.js')).toThrow(/存在多个同名文件/);
+
+    // 路径穿越与项目外绝对路径绝不允许回退绕过
+    expect(() => readProjectFile(root, '../outside.js')).toThrow(/路径越界/);
+    expect(() => readProjectFile(root, 'sub/../../outside.js')).toThrow(/路径越界/);
   });
 });
 
