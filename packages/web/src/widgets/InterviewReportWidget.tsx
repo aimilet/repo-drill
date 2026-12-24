@@ -290,7 +290,7 @@ export const InterviewReportWidget: React.FC<Props> = ({ data }) => {
                     )}
 
                     <div>
-                      <div className="mb-1 font-semibold text-slate-800">满分参考思路</div>
+                      <div className="mb-1 font-semibold text-slate-800">参考思路与高分拆解</div>
                       <p className="whitespace-pre-wrap rounded-lg border border-slate-200 bg-white p-2.5 leading-relaxed text-slate-700">
                         {q.referenceAnswer}
                       </p>

@@ -319,7 +319,40 @@ describe('Server API 端到端集成', () => {
       });
       expect(badRes.statusCode).toBe(400);
 
-      // 合法面试会话创建：强制只读、自动生成语义标题
+      // 超长 referenceContext（>2000 字）必须被 400 拒绝
+      const longRefRes = await app.inject({
+        method: 'POST',
+        url: `/api/projects/${project.id}/sessions`,
+        payload: {
+          engine: 'claude',
+          mode: 'interview',
+          interviewConfig: {
+            focus: 'comprehensive',
+            difficulty: 'standard',
+            questionCount: 5,
+            referenceContext: 'a'.repeat(2001),
+          },
+        },
+      });
+      expect(longRefRes.statusCode).toBe(400);
+
+      // 未传 interviewConfig 时默认启用「综合简历深挖」视角
+      const defaultInterviewRes = await app.inject({
+        method: 'POST',
+        url: `/api/projects/${project.id}/sessions`,
+        payload: {
+          engine: 'claude',
+          mode: 'interview',
+        },
+      });
+      expect(defaultInterviewRes.statusCode).toBe(201);
+      expect(defaultInterviewRes.json().interviewConfig).toMatchObject({
+        focus: 'comprehensive',
+        difficulty: 'standard',
+        questionCount: 5,
+      });
+
+      // 合法面试会话创建：强制只读、自动生成语义标题并透传 referenceContext
       const createRes = await app.inject({
         method: 'POST',
         url: `/api/projects/${project.id}/sessions`,
@@ -332,6 +365,7 @@ describe('Server API 端到端集成', () => {
             difficulty: 'hard',
             questionCount: 3,
             targetScope: 'src/agents',
+            referenceContext: '重点关注 Agent 容错、工具路由与上下文压缩',
           },
         },
       });
@@ -345,6 +379,7 @@ describe('Server API 端到端集成', () => {
         difficulty: 'hard',
         questionCount: 3,
         targetScope: 'src/agents',
+        referenceContext: '重点关注 Agent 容错、工具路由与上下文压缩',
       });
 
       const turnRes = await app.inject({
@@ -356,13 +391,17 @@ describe('Server API 端到端集成', () => {
       expect(capturedTurnOptions).not.toBeNull();
       expect(capturedTurnOptions!.sessionMode).toBe('interview');
       expect(capturedTurnOptions!.interviewConfig?.focus).toBe('code');
+      expect(capturedTurnOptions!.interviewConfig?.referenceContext).toBe(
+        '重点关注 Agent 容错、工具路由与上下文压缩',
+      );
 
       // 面试会话标题不应被首条提问覆盖
       const listRes = await app.inject({
         method: 'GET',
         url: `/api/projects/${project.id}/sessions`,
       });
-      expect(listRes.json()[0].title).toBe(session.title);
+      const matched = listRes.json().find((s: { id: string }) => s.id === session.id);
+      expect(matched.title).toBe(session.title);
 
       const historyRes = await app.inject({
         method: 'GET',

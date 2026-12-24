@@ -24,6 +24,8 @@ export interface InterviewConfig {
   difficulty: InterviewDifficulty;
   questionCount: 3 | 5 | 8;
   targetScope?: string;
+  /** 可选：目标岗位 JD、公司风格或参考面经考点/链接 */
+  referenceContext?: string;
 }
 
 /** 项目来源类型 */

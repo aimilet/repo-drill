@@ -81,7 +81,7 @@ const ROADMAP_STEPS = [
 const INTERVIEW_FOCUS_LABEL: Record<InterviewFocus, string> = {
   architecture: '架构与选型',
   code: '核心源码',
-  comprehensive: '综合深挖',
+  comprehensive: '简历深挖',
 };
 
 const INTERVIEW_DIFFICULTY_LABEL: Record<InterviewDifficulty, string> = {
@@ -101,8 +101,8 @@ const INTERVIEW_QUICK_ACTIONS = [
     prompt: '本题我先跳过，请给出这道题的精炼参考思路与关联源码锚点，然后直接进入下一题。',
   },
   {
-    label: '换个更深的角度追问',
-    prompt: '请基于我刚才的回答，再往底层或线上高并发/异常场景深挖追问一轮。',
+    label: '往底层原理 / 故障深挖',
+    prompt: '请顺着我刚才的回答，往底层原理（相关八股）或线上高并发、异常故障兜底场景再深挖追问一轮。',
   },
   {
     label: '结束面试并出复盘报告',
@@ -486,6 +486,14 @@ export const ChatPanel: React.FC<{
                 {interviewCfg.targetScope && (
                   <span className="rounded-md bg-white/80 px-2 py-0.5 font-mono text-[11px] text-slate-600 ring-1 ring-slate-200">
                     范围: {interviewCfg.targetScope}
+                  </span>
+                )}
+                {interviewCfg.referenceContext && (
+                  <span
+                    className="rounded-md bg-violet-50 px-2 py-0.5 text-[11px] font-medium text-violet-700 ring-1 ring-violet-200"
+                    title={interviewCfg.referenceContext}
+                  >
+                    已附参考面经
                   </span>
                 )}
               </>

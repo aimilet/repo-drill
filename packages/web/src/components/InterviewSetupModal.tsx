@@ -1,7 +1,7 @@
 /**
  * 模拟面试开场配置弹窗。
- * 提供考察视角、面试难度、题量规模、AI 面试官引擎与可选目录范围 4 项轻量配置，
- * 确认后自动创建 interview 会话并触发面试官开场首题。
+ * 提供考察视角（默认「综合简历深挖」盲听口述+后台源码验真）、面试难度、题量规模、
+ * AI 面试官引擎、可选目录范围与可选参考面经/岗位偏好配置，确认后自动创建 interview 会话并触发开场首题。
  */
 
 import type {
@@ -21,29 +21,33 @@ interface Props {
   onClose: () => void;
 }
 
+const REFERENCE_MAX_LENGTH = 2000;
+
 const FOCUS_OPTIONS: Array<{
   value: InterviewFocus;
   title: string;
+  badge?: string;
   desc: string;
   icon: React.ReactNode;
 }> = [
   {
+    value: 'comprehensive',
+    title: '综合简历深挖',
+    badge: '推荐',
+    desc: '模拟真实盲听面试：先听你口述，顺着回答追问权衡与相关八股，源码仅后台验真',
+    icon: <Briefcase className="h-4 w-4 text-violet-600" />,
+  },
+  {
     value: 'architecture',
     title: '架构与技术选型',
-    desc: '扮演技术主管：重点拷问需求边界、模块分层、为什么选当前方案及扩展瓶颈',
+    desc: '扮演技术主管：重点拷问分层边界、方案取舍、容量瓶颈与生产演进策略',
     icon: <Layers className="h-4 w-4 text-indigo-600" />,
   },
   {
     value: 'code',
     title: '核心源码与实现',
-    desc: '扮演资深研发：结合真实文件深挖执行链路、并发边界、异常处理与安全校验',
+    desc: '闭卷 Code Review：锚定真实文件深挖执行链路、并发时序、异常与安全校验',
     icon: <Code2 className="h-4 w-4 text-blue-600" />,
-  },
-  {
-    value: 'comprehensive',
-    title: '综合简历深挖',
-    desc: '扮演一线主考官：先让你口述项目全貌，再顺着你的回答连环追问直击薄弱点',
-    icon: <Briefcase className="h-4 w-4 text-violet-600" />,
   },
 ];
 
@@ -72,10 +76,11 @@ export const InterviewSetupModal: React.FC<Props> = ({ open, onClose }) => {
   const activeSession = sessions.find((s) => s.id === activeSessionId) ?? null;
 
   const [engine, setEngine] = useState<AgentEngine>('claude');
-  const [focus, setFocus] = useState<InterviewFocus>('architecture');
+  const [focus, setFocus] = useState<InterviewFocus>('comprehensive');
   const [difficulty, setDifficulty] = useState<InterviewDifficulty>('standard');
   const [questionCount, setQuestionCount] = useState<3 | 5 | 8>(5);
   const [targetScope, setTargetScope] = useState('');
+  const [referenceContext, setReferenceContext] = useState('');
   const [topDirs, setTopDirs] = useState<FileTreeNode[]>([]);
   const [submitting, setSubmitting] = useState(false);
 
@@ -83,6 +88,7 @@ export const InterviewSetupModal: React.FC<Props> = ({ open, onClose }) => {
     if (!open) return;
     setEngine(activeSession?.engine ?? settings?.defaultEngine ?? 'claude');
     setTargetScope('');
+    setReferenceContext('');
     if (!activeProjectId) {
       setTopDirs([]);
       return;
@@ -116,11 +122,18 @@ export const InterviewSetupModal: React.FC<Props> = ({ open, onClose }) => {
       return;
     }
 
+    const cleanRef = referenceContext.trim();
+    if (cleanRef.length > REFERENCE_MAX_LENGTH) {
+      showToast(`参考面经或岗位偏好最多 ${REFERENCE_MAX_LENGTH} 字`);
+      return;
+    }
+
     const config: InterviewConfig = {
       focus,
       difficulty,
       questionCount,
       targetScope: cleanScope || undefined,
+      referenceContext: cleanRef || undefined,
     };
 
     setSubmitting(true);
@@ -146,7 +159,7 @@ export const InterviewSetupModal: React.FC<Props> = ({ open, onClose }) => {
             <div>
               <h2 className="text-sm font-semibold text-slate-900">开启项目实战模拟面试</h2>
               <p className="text-[11px] text-slate-500">
-                围绕「{activeProject?.name ?? '当前项目'}」真实代码单题追问，结束后输出五维复盘报告
+                围绕「{activeProject?.name ?? '当前项目'}」口述追问与真实源码后台验真，结束后输出五维复盘报告
               </p>
             </div>
           </div>
@@ -177,9 +190,16 @@ export const InterviewSetupModal: React.FC<Props> = ({ open, onClose }) => {
                         : 'border-slate-200 bg-white hover:border-slate-300 hover:bg-slate-50'
                     }`}
                   >
-                    <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900">
-                      {opt.icon}
-                      <span>{opt.title}</span>
+                    <div className="flex items-center justify-between gap-1 text-xs font-semibold text-slate-900">
+                      <span className="flex items-center gap-1.5">
+                        {opt.icon}
+                        <span>{opt.title}</span>
+                      </span>
+                      {opt.badge && (
+                        <span className="rounded-full bg-violet-100 px-1.5 py-0.5 text-[10px] font-medium text-violet-700">
+                          {opt.badge}
+                        </span>
+                      )}
                     </div>
                     <p className="mt-1.5 text-[11px] leading-relaxed text-slate-500">{opt.desc}</p>
                   </button>
@@ -306,13 +326,38 @@ export const InterviewSetupModal: React.FC<Props> = ({ open, onClose }) => {
               </div>
             )}
           </div>
+
+          {/* 5. 可选参考面经 / 目标岗位偏好 */}
+          <div>
+            <div className="mb-1.5 flex items-center justify-between">
+              <label className="text-xs font-semibold text-slate-700">
+                参考面经 / 目标岗位偏好{' '}
+                <span className="font-normal text-slate-400">（可选，留空自动按领域高频面经发问）</span>
+              </label>
+              <span
+                className={`font-mono text-[11px] ${
+                  referenceContext.length > REFERENCE_MAX_LENGTH ? 'text-rose-600' : 'text-slate-400'
+                }`}
+              >
+                {referenceContext.length}/{REFERENCE_MAX_LENGTH}
+              </span>
+            </div>
+            <textarea
+              rows={3}
+              maxLength={REFERENCE_MAX_LENGTH}
+              value={referenceContext}
+              onChange={(e) => setReferenceContext(e.target.value)}
+              placeholder="粘贴目标岗位 JD、公司面试风格、高频面经考点或参考笔记（例如：大厂 AI Agent 岗，重点追问工具路由、上下文压缩、容错兜底与线上评测指标）"
+              className="w-full resize-none rounded-lg border border-slate-200 px-3 py-2 text-xs leading-relaxed text-slate-800 placeholder:text-slate-400 focus:border-indigo-500 focus:outline-none"
+            />
+          </div>
         </div>
 
         {/* 底部动作条 */}
         <div className="flex items-center justify-between border-t border-slate-200 bg-slate-50 px-5 py-3">
           <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
             <Flame className="h-3.5 w-3.5 text-amber-500" />
-            <span>默认开启闭卷模式并保持只读，面试中随时可切换查阅源码</span>
+            <span>默认开启闭卷与只读保护，源码用于后台核查口述与赛后复盘</span>
           </div>
           <div className="flex items-center gap-2">
             <button

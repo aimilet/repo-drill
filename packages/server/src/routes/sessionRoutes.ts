@@ -49,7 +49,7 @@ interface MessageRow extends Record<string, unknown> {
 }
 
 const DEFAULT_INTERVIEW_CONFIG: InterviewConfig = {
-  focus: 'architecture',
+  focus: 'comprehensive',
   difficulty: 'standard',
   questionCount: 5,
 };
@@ -116,7 +116,7 @@ function mapMessageRow(row: MessageRow): MessageDTO {
 }
 
 const InterviewConfigSchema = z.object({
-  focus: z.enum(['architecture', 'code', 'comprehensive']).default('architecture'),
+  focus: z.enum(['architecture', 'code', 'comprehensive']).default('comprehensive'),
   difficulty: z.enum(['gentle', 'standard', 'hard']).default('standard'),
   questionCount: z.union([z.literal(3), z.literal(5), z.literal(8)]).default(5),
   targetScope: z
@@ -127,6 +127,16 @@ const InterviewConfigSchema = z.object({
     .transform((v) => (v && v.length > 0 ? v.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') : undefined))
     .refine((v) => v === undefined || isSafeTargetScope(v), {
       message: '考察范围必须为合法的项目内相对路径',
+    }),
+  referenceContext: z
+    .string()
+    .trim()
+    .max(2000, '参考面经或岗位偏好最多 2000 字')
+    .optional()
+    .transform((v) => {
+      if (!v) return undefined;
+      const cleaned = v.replace(/\0/g, '').trim();
+      return cleaned.length > 0 ? cleaned : undefined;
     }),
 });
 

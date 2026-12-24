@@ -284,8 +284,12 @@ export const useWorkbenchStore = create<WorkbenchStore>((set, get) => ({
     });
     if (!session) return;
 
-    const scopeNote = config.targetScope ? `（请重点围绕 \`${config.targetScope}\` 模块出题）` : '';
-    const openingPrompt = `你好面试官，我已准备好开始本次模拟面试${scopeNote}。请简要说明本场面试节奏，并直接提出第 1 题。`;
+    const scopeNote = config.targetScope ? `（请重点围绕 \`${config.targetScope}\` 模块展开）` : '';
+    const refNote = config.referenceContext ? '，并结合我补充的岗位偏好与参考面经考点追问' : '';
+    const openingPrompt =
+      config.focus === 'comprehensive'
+        ? `你好面试官，我已准备好开始本次模拟面试${scopeNote}。请按真实一线技术面试的盲听节奏，先让我口述项目背景与核心设计，再顺着我的回答结合工程权衡与底层原理逐层追问${refNote}。请直接提出第 1 题。`
+        : `你好面试官，我已准备好开始本次模拟面试${scopeNote}。请简要说明本场面试节奏${refNote}，并直接提出第 1 题。`;
     await get().sendPrompt(openingPrompt);
   },
 

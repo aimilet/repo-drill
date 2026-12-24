@@ -5,6 +5,7 @@
 
 import type { AgentStatusPhase, AgentUsage, ContextCompactionInfo } from '@codelearn/shared';
 import { describe, expect, it } from 'vitest';
+import { buildInterviewSystemPrompt } from '../prompts/interviewPrompt.js';
 import { createClaudeEventProcessor } from './claudeAdapter.js';
 import { buildCodexStdinPayload, createCodexEventProcessor } from './codexAdapter.js';
 
@@ -199,11 +200,44 @@ describe('Codex exec --json 事件处理器与续聊防漂移', () => {
       externalSessionId: 'thread_456',
       learningStyle: 'plain',
       sessionMode: 'interview',
-      interviewConfig: { focus: 'code', difficulty: 'hard', questionCount: 5, targetScope: 'src/agents' },
+      interviewConfig: {
+        focus: 'comprehensive',
+        difficulty: 'hard',
+        questionCount: 5,
+        targetScope: 'src/agents',
+        referenceContext: '大厂 Agent 岗：重点追问工具路由与容错',
+      },
     });
     expect(interviewResume).toContain('widget:interview-report');
     expect(interviewResume).toContain('overallScore');
     expect(interviewResume).toContain('weakPoints');
     expect(interviewResume).toContain('src/agents');
+    expect(interviewResume).toContain('盲听口述追问');
+    expect(interviewResume).toContain('大厂 Agent 岗');
+  });
+
+  it('模拟面试 Prompt 区分盲听口述+后台验真与源码闭卷视角，并安全包裹参考面经', () => {
+    const comprehensivePrompt = buildInterviewSystemPrompt({
+      focus: 'comprehensive',
+      difficulty: 'standard',
+      questionCount: 5,
+      referenceContext: '参考大厂 Agent 面经：ReAct vs Plan-and-Execute、容错与评测',
+    });
+    expect(comprehensivePrompt).toContain('盲听提问原则');
+    expect(comprehensivePrompt).toContain('五步验真追问链');
+    expect(comprehensivePrompt).toContain('工程落地与原理');
+    expect(comprehensivePrompt).toContain('<reference_material>');
+    expect(comprehensivePrompt).toContain('ReAct vs Plan-and-Execute');
+    expect(comprehensivePrompt).toContain('【浅层答法】');
+    expect(comprehensivePrompt).toContain('【高手思路】');
+
+    const codePrompt = buildInterviewSystemPrompt({
+      focus: 'code',
+      difficulty: 'hard',
+      questionCount: 3,
+    });
+    expect(codePrompt).toContain('闭卷 Code Review 风格');
+    expect(codePrompt).toContain('"源码细节"');
+    expect(codePrompt).not.toContain('<reference_material>');
   });
 });
